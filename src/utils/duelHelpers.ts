@@ -1,0 +1,189 @@
+import { generateQuizProblems } from './mathGenerator';
+import type {
+  DuelExamConfig,
+  DuelMatchRecord,
+  DuelWagerType,
+  MathProblem,
+  OnlinePlayerPresence
+} from '../types';
+
+export const MYSTERY_WHEEL_PRESETS: DuelExamConfig[] = [
+  {
+    type: 'add-sub',
+    questionCount: 10,
+    timeLimitSeconds: 60,
+    settings: {
+      numbersCount: 3,
+      digitsCount: 2,
+      questionCount: 10,
+      timeLimitSeconds: 60,
+      formulaMode: 'simple',
+      hasDecimals: false
+    },
+    labelEn: 'Soroban Blitz (2-Digit Add/Sub • 10 Qs)',
+    labelAr: 'سباق السوروبان (جمع وطرح رقمين • 10 أسئلة)',
+    selectionMode: 'mystery-wheel'
+  },
+  {
+    type: 'multiplication',
+    questionCount: 10,
+    timeLimitSeconds: 60,
+    settings: {
+      digits1: 2,
+      digits2: 1,
+      questionCount: 10,
+      timeLimitSeconds: 60,
+      hasDecimals: false
+    },
+    labelEn: 'Turbo Multiplication (2×1 Digits • 10 Qs)',
+    labelAr: 'ضرب التيربو (رقمين × رقم • 10 أسئلة)',
+    selectionMode: 'mystery-wheel'
+  },
+  {
+    type: 'division',
+    questionCount: 8,
+    timeLimitSeconds: 75,
+    settings: {
+      dividendDigits: 3,
+      divisorDigits: 1,
+      questionCount: 8,
+      timeLimitSeconds: 75,
+      hasDecimals: false
+    },
+    labelEn: 'Precision Division (3÷1 Digits • 8 Qs)',
+    labelAr: 'تحدي القسمة الدقيقة (3÷1 أرقام • 8 أسئلة)',
+    selectionMode: 'mystery-wheel'
+  },
+  {
+    type: 'mixed',
+    questionCount: 10,
+    timeLimitSeconds: 90,
+    settings: {
+      includeAddSub: true,
+      addSubCount: 4,
+      addSubNumbers: 3,
+      addSubDigits: 2,
+      addSubFormulaMode: 'friends-10',
+      includeMultiplication: true,
+      multCount: 4,
+      multDigits1: 2,
+      multDigits2: 1,
+      includeDivision: true,
+      divCount: 2,
+      divDividendDigits: 3,
+      divDivisorDigits: 1,
+      timeLimitSeconds: 90
+    },
+    labelEn: 'All-Rounder Mixed Cup (Add/Sub + Mult + Div • 10 Qs)',
+    labelAr: 'كأس التحدي الشامل (جمع وطرح + ضرب + قسمة • 10 أسئلة)',
+    selectionMode: 'mystery-wheel'
+  }
+];
+
+export function resolveFinalDuelExamConfig(
+  examConfig: DuelExamConfig,
+  opponentDraft?: { questionCount: number; timeLimitSeconds: number }
+): { finalExam: DuelExamConfig; problems: MathProblem[] } {
+  let finalExam: DuelExamConfig = { ...examConfig };
+
+  if (finalExam.selectionMode === 'mystery-wheel') {
+    const chosen = MYSTERY_WHEEL_PRESETS[Math.floor(Math.random() * MYSTERY_WHEEL_PRESETS.length)];
+    finalExam = { ...chosen };
+  } else if (finalExam.selectionMode === 'dual-pick' && opponentDraft) {
+    const qCount = Math.max(5, Math.min(20, Number(opponentDraft.questionCount) || finalExam.questionCount));
+    const tSec = Math.max(30, Math.min(240, Number(opponentDraft.timeLimitSeconds) || finalExam.timeLimitSeconds));
+    finalExam.questionCount = qCount;
+    finalExam.timeLimitSeconds = tSec;
+    const s: any = { ...(finalExam.settings || {}) };
+    if (finalExam.type === 'mixed') {
+      const half = Math.max(1, Math.floor(qCount / 2));
+      s.addSubCount = s.includeAddSub ? half : 0;
+      s.multCount = s.includeMultiplication ? qCount - (s.includeAddSub ? half : 0) : 0;
+      if (s.includeDivision && !s.includeMultiplication) {
+        s.divCount = qCount - (s.includeAddSub ? half : 0);
+      }
+      s.timeLimitSeconds = tSec;
+    } else {
+      s.questionCount = qCount;
+      s.timeLimitSeconds = tSec;
+    }
+    finalExam.settings = s;
+    finalExam.labelEn = `${finalExam.labelEn.split('•')[0].trim()} • ${qCount} Qs / ${tSec}s`;
+    finalExam.labelAr = `${finalExam.labelAr.split('•')[0].trim()} • ${qCount} سؤال / ${tSec}ث`;
+  }
+
+  const problems = generateQuizProblems(finalExam.type, finalExam.settings as any);
+  return { finalExam, problems };
+}
+
+export function buildDuelMatchRecord(params: {
+  matchId: string;
+  playerA: OnlinePlayerPresence;
+  playerB: OnlinePlayerPresence;
+  wagerType: DuelWagerType;
+  wagerCoins: number;
+  playerACardId?: string;
+  playerBCardId?: string;
+  examConfig: DuelExamConfig;
+  problemsLength: number;
+  resA: { score: number; totalQuestions: number; timeSeconds: number };
+  resB: { score: number; totalQuestions: number; timeSeconds: number };
+  forfeitWinnerId?: string;
+}): DuelMatchRecord {
+  const {
+    matchId,
+    playerA,
+    playerB,
+    wagerType,
+    wagerCoins,
+    playerACardId,
+    playerBCardId,
+    examConfig,
+    problemsLength,
+    resA,
+    resB,
+    forfeitWinnerId
+  } = params;
+
+  let winnerEmail: string | 'draw' = 'draw';
+  if (forfeitWinnerId) {
+    winnerEmail = forfeitWinnerId === playerA.clientId ? playerA.email : playerB.email;
+  } else if (resA.score > resB.score) {
+    winnerEmail = playerA.email;
+  } else if (resB.score > resA.score) {
+    winnerEmail = playerB.email;
+  } else if (resA.timeSeconds < resB.timeSeconds) {
+    winnerEmail = playerA.email;
+  } else if (resB.timeSeconds < resA.timeSeconds) {
+    winnerEmail = playerB.email;
+  }
+
+  return {
+    id: matchId,
+    createdAt: new Date().toISOString(),
+    playerA: {
+      email: playerA.email,
+      nickname: playerA.nickname,
+      equippedCharacterId: playerA.equippedCharacterId,
+      score: resA.score,
+      totalQuestions: resA.totalQuestions,
+      timeSeconds: resA.timeSeconds
+    },
+    playerB: {
+      email: playerB.email,
+      nickname: playerB.nickname,
+      equippedCharacterId: playerB.equippedCharacterId,
+      score: resB.score,
+      totalQuestions: resB.totalQuestions,
+      timeSeconds: resB.timeSeconds
+    },
+    winnerEmail,
+    wagerType,
+    wagerCoins: wagerType === 'coins' ? wagerCoins : undefined,
+    playerACardId: wagerType === 'character' ? playerACardId : undefined,
+    playerBCardId: wagerType === 'character' ? playerBCardId : undefined,
+    questionTypeLabelEn: examConfig.labelEn,
+    questionTypeLabelAr: examConfig.labelAr,
+    questionCount: problemsLength
+  };
+}
