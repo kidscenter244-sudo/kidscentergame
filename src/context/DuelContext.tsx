@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { buildDuelMatchRecord, resolveFinalDuelExamConfig } from '../utils/duelHelpers';
 import {
   DuelExamConfig,
   DuelMatchRecord,
@@ -8,6 +9,9 @@ import {
   MathProblem,
   OnlinePlayerPresence
 } from '../types';
+
+// Optional dedicated external WebSocket server URL (if overriding Supabase Realtime)
+const configuredDuelWsUrl = String(import.meta.env.VITE_DUEL_WS_URL || '').trim();
 
 export interface PendingDuelInvite {
   inviteId: string;
@@ -72,6 +76,12 @@ interface DuelContextType {
 }
 
 const LOCAL_DUEL_HISTORY_KEY = 'kids_center_duel_history';
+const REALTIME_LOBBY_CHANNEL = 'kids-center-duel-lobby-v1';
+
+const isVercelStaticHost = (): boolean =>
+  typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+
+const shouldUseSupabaseRealtime = (): boolean => isSupabaseConfigured && !configuredDuelWsUrl;
 
 const getTabClientId = (): string => {
   try {
@@ -155,30 +165,204 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [duelError, setDuelError] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const realtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const activeMatchRef = useRef<ActiveDuelMatch | null>(null);
   activeMatchRef.current = activeMatch;
+  const incomingInviteRef = useRef<PendingDuelInvite | null>(null);
+  incomingInviteRef.current = incomingInvite;
+  const outgoingInviteRef = useRef<PendingDuelInvite | null>(null);
+  outgoingInviteRef.current = outgoingInvite;
+  const onlinePlayersRef = useRef<OnlinePlayerPresence[]>([]);
+  onlinePlayersRef.current = onlinePlayers;
   const userRef = useRef(user);
   userRef.current = user;
   const escrowedMatchesRef = useRef<Set<string>>(new Set());
   const settledMatchesRef = useRef<Set<string>>(new Set());
+  const matchSubmissionsRef = useRef<
+    Record<string, Record<string, { score: number; totalQuestions: number; timeSeconds: number }>>
+  >({});
+  const opponentDisconnectTimerRef = useRef<number | null>(null);
 
-  const buildPresencePayload = useCallback((): OnlinePlayerPresence | null => {
-    const u = userRef.current;
-    if (!u || u.role !== 'student') return null;
-    const totalSolved = u.stats?.totalSolved || 0;
-    const totalCorrect = u.stats?.totalCorrect || 0;
-    return {
-      clientId: myClientId,
-      email: u.email,
-      nickname: u.nickname,
-      coins: u.coins,
-      equippedCharacterId: u.equippedCharacterId,
-      unlockedCharacters: u.unlockedCharacters || [],
-      characterCounts: u.characterCounts || {},
-      accuracy: totalSolved > 0 ? Math.round((totalCorrect / totalSolved) * 100) : 100,
-      status: activeMatchRef.current ? 'in-duel' : 'idle'
-    };
-  }, [myClientId]);
+  const buildPresencePayload = useCallback(
+    (overrideStatus?: 'idle' | 'in-duel'): OnlinePlayerPresence | null => {
+      const u = userRef.current;
+      if (!u || u.role !== 'student') return null;
+      const totalSolved = u.stats?.totalSolved || 0;
+      const totalCorrect = u.stats?.totalCorrect || 0;
+      return {
+        clientId: myClientId,
+        email: u.email,
+        nickname: u.nickname,
+        coins: u.coins,
+        equippedCharacterId: u.equippedCharacterId,
+        unlockedCharacters: u.unlockedCharacters || [],
+        characterCounts: u.characterCounts || {},
+        accuracy: totalSolved > 0 ? Math.round((totalCorrect / totalSolved) * 100) : 100,
+        status: overrideStatus || (activeMatchRef.current ? 'in-duel' : 'idle')
+      };
+    },
+    [myClientId]
+  );
+
+  const startMatchLocally = useCallback(
+    (match: ActiveDuelMatch) => {
+      setIncomingInvite(null);
+      setOutgoingInvite(null);
+      setLastResult(null);
+      setOpponentProgress({ answeredCount: 0, correctCount: 0 });
+      setActiveMatch(match);
+      activeMatchRef.current = match;
+
+      if (!escrowedMatchesRef.current.has(match.matchId)) {
+        escrowedMatchesRef.current.add(match.matchId);
+        const meIsA = match.playerA.clientId === myClientId;
+        if (match.wagerType === 'coins') {
+          spendCoins(match.wagerCoins);
+        } else {
+          const myCardId = meIsA ? match.playerACardId : match.playerBCardId;
+          if (myCardId) {
+            consumeCharacterCopy(myCardId);
+          }
+        }
+      }
+
+      if (realtimeChannelRef.current) {
+        const presence = buildPresencePayload('in-duel');
+        if (presence) {
+          void realtimeChannelRef.current.track(presence);
+        }
+      }
+    },
+    [myClientId, spendCoins, consumeCharacterCopy, buildPresencePayload]
+  );
+
+  const settleMatchRecord = useCallback(
+    (record: DuelMatchRecord, hadActiveMatch: boolean) => {
+      if (settledMatchesRef.current.has(record.id)) return;
+      settledMatchesRef.current.add(record.id);
+
+      setDuelHistory((prev) => {
+        const merged = mergeDuelRecords([record], prev);
+        try {
+          localStorage.setItem(LOCAL_DUEL_HISTORY_KEY, JSON.stringify(merged));
+        } catch {}
+        return merged;
+      });
+
+      const currentEmail = userRef.current?.email?.toLowerCase();
+      const isDraw = record.winnerEmail === 'draw';
+      const iWon = !isDraw && currentEmail && record.winnerEmail.toLowerCase() === currentEmail;
+      const meIsA = currentEmail && record.playerA.email.toLowerCase() === currentEmail;
+      const myCardId = meIsA ? record.playerACardId : record.playerBCardId;
+      const oppCardId = meIsA ? record.playerBCardId : record.playerACardId;
+
+      if (record.wagerType === 'coins' && record.wagerCoins) {
+        if (isDraw) {
+          addCoins(record.wagerCoins);
+          recordDuelResult('draw');
+        } else if (iWon) {
+          addCoins(record.wagerCoins * 2);
+          recordDuelResult('win');
+        } else {
+          recordDuelResult('loss');
+        }
+      } else if (record.wagerType === 'character') {
+        if (isDraw) {
+          if (myCardId) grantCharacterCopy(myCardId);
+          recordDuelResult('draw');
+        } else if (iWon) {
+          if (myCardId) grantCharacterCopy(myCardId);
+          if (oppCardId) grantCharacterCopy(oppCardId);
+          recordDuelResult('win');
+        } else {
+          recordDuelResult('loss');
+        }
+      } else if (hadActiveMatch) {
+        recordDuelResult(isDraw ? 'draw' : iWon ? 'win' : 'loss');
+      }
+
+      if (isSupabaseConfigured) {
+        Promise.resolve(
+          supabase.rpc('record_duel_match', {
+            p_id: record.id,
+            p_created_at: record.createdAt,
+            p_player_a_email: record.playerA.email,
+            p_player_a_nickname: record.playerA.nickname,
+            p_player_a_equipped_id: record.playerA.equippedCharacterId || '',
+            p_player_a_score: record.playerA.score,
+            p_player_a_total: record.playerA.totalQuestions,
+            p_player_a_time_seconds: record.playerA.timeSeconds,
+            p_player_b_email: record.playerB.email,
+            p_player_b_nickname: record.playerB.nickname,
+            p_player_b_equipped_id: record.playerB.equippedCharacterId || '',
+            p_player_b_score: record.playerB.score,
+            p_player_b_total: record.playerB.totalQuestions,
+            p_player_b_time_seconds: record.playerB.timeSeconds,
+            p_winner_email: record.winnerEmail,
+            p_wager_type: record.wagerType,
+            p_wager_coins: record.wagerCoins ?? null,
+            p_player_a_card_id: record.playerACardId ?? null,
+            p_player_b_card_id: record.playerBCardId ?? null,
+            p_question_type_label_en: record.questionTypeLabelEn,
+            p_question_type_label_ar: record.questionTypeLabelAr,
+            p_question_count: record.questionCount
+          })
+        ).catch(() => {});
+      }
+    },
+    [addCoins, grantCharacterCopy, recordDuelResult]
+  );
+
+  const finalizeRealtimeMatch = useCallback(
+    (match: ActiveDuelMatch, forfeitWinnerId?: string) => {
+      if (settledMatchesRef.current.has(match.matchId)) return;
+      if (opponentDisconnectTimerRef.current) {
+        window.clearTimeout(opponentDisconnectTimerRef.current);
+        opponentDisconnectTimerRef.current = null;
+      }
+
+      const submissions = matchSubmissionsRef.current[match.matchId] || {};
+      const resA = submissions[match.playerA.clientId] || {
+        score: 0,
+        totalQuestions: match.problems.length,
+        timeSeconds: match.examConfig.timeLimitSeconds || 999
+      };
+      const resB = submissions[match.playerB.clientId] || {
+        score: 0,
+        totalQuestions: match.problems.length,
+        timeSeconds: match.examConfig.timeLimitSeconds || 999
+      };
+
+      const record = buildDuelMatchRecord({
+        matchId: match.matchId,
+        playerA: match.playerA,
+        playerB: match.playerB,
+        wagerType: match.wagerType,
+        wagerCoins: match.wagerCoins,
+        playerACardId: match.playerACardId,
+        playerBCardId: match.playerBCardId,
+        examConfig: match.examConfig,
+        problemsLength: match.problems.length,
+        resA,
+        resB,
+        forfeitWinnerId
+      });
+
+      setActiveMatch(null);
+      activeMatchRef.current = null;
+      setOpponentProgress(null);
+      setLastResult(record);
+      settleMatchRecord(record, true);
+
+      if (realtimeChannelRef.current) {
+        const presence = buildPresencePayload('idle');
+        if (presence) {
+          void realtimeChannelRef.current.track(presence);
+        }
+      }
+    },
+    [settleMatchRecord, buildPresencePayload]
+  );
 
   const sendWs = useCallback((payload: unknown) => {
     const ws = wsRef.current;
@@ -189,7 +373,7 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return false;
   }, []);
 
-  // Load initial duel history over HTTP and Supabase RPC
+  // Load initial duel history from Supabase RPC (when configured) or local Express backend (when running server.ts)
   useEffect(() => {
     let active = true;
     const applyMerged = (incoming: DuelMatchRecord[]) => {
@@ -203,20 +387,23 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     };
 
-    fetch('/api/duels/history')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.matches && Array.isArray(data.matches)) {
-          applyMerged(data.matches);
-        }
-      })
-      .catch(() => {});
-
     if (isSupabaseConfigured) {
       Promise.resolve(supabase.rpc('get_duel_history', { p_limit: 50 }))
         .then(({ data, error }) => {
           if (!error && Array.isArray(data)) {
             applyMerged(data.map(mapSupabaseDuelRow));
+          }
+        })
+        .catch(() => {});
+    } else if (!isVercelStaticHost()) {
+      fetch('/api/duels/history')
+        .then((res) => {
+          const ct = res.headers.get('content-type') || '';
+          return res.ok && ct.includes('application/json') ? res.json() : null;
+        })
+        .then((data) => {
+          if (data?.matches && Array.isArray(data.matches)) {
+            applyMerged(data.matches);
           }
         })
         .catch(() => {});
@@ -227,25 +414,181 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // WebSocket connection lifecycle
+  // Realtime transport: Supabase Realtime when Supabase is configured (works natively on Vercel!),
+  // otherwise WebSocket when configuredDuelWsUrl is set or /api/health confirms Express server.ts is active.
   useEffect(() => {
     if (!user || user.role !== 'student') {
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
       }
+      if (realtimeChannelRef.current) {
+        void supabase.removeChannel(realtimeChannelRef.current);
+        realtimeChannelRef.current = null;
+      }
       setConnected(false);
       return;
     }
 
     let alive = true;
+
+    if (shouldUseSupabaseRealtime()) {
+      const channel = supabase.channel(REALTIME_LOBBY_CHANNEL, {
+        config: {
+          presence: { key: myClientId },
+          broadcast: { self: false }
+        }
+      });
+      realtimeChannelRef.current = channel;
+
+      channel
+        .on('presence', { event: 'sync' }, () => {
+          if (!alive) return;
+          const state = channel.presenceState<OnlinePlayerPresence>();
+          const list: OnlinePlayerPresence[] = [];
+          for (const entries of Object.values(state)) {
+            if (Array.isArray(entries) && entries.length > 0) {
+              const latest = entries[entries.length - 1];
+              if (latest?.clientId) {
+                list.push(latest);
+              }
+            }
+          }
+          setOnlinePlayers(list);
+
+          const currentMatch = activeMatchRef.current;
+          if (currentMatch) {
+            const oppId =
+              currentMatch.playerA.clientId === myClientId
+                ? currentMatch.playerB.clientId
+                : currentMatch.playerA.clientId;
+            const oppOnline = list.some((p) => p.clientId === oppId);
+            if (oppOnline) {
+              if (opponentDisconnectTimerRef.current) {
+                window.clearTimeout(opponentDisconnectTimerRef.current);
+                opponentDisconnectTimerRef.current = null;
+              }
+            } else if (!opponentDisconnectTimerRef.current) {
+              opponentDisconnectTimerRef.current = window.setTimeout(() => {
+                if (alive && activeMatchRef.current?.matchId === currentMatch.matchId) {
+                  finalizeRealtimeMatch(currentMatch, myClientId);
+                }
+              }, 5000);
+            }
+          }
+        })
+        .on('broadcast', { event: 'duel:invite' }, ({ payload }) => {
+          if (!alive || !payload?.invite) return;
+          const invite: PendingDuelInvite = payload.invite;
+          if (invite.target?.clientId !== myClientId) return;
+
+          if (activeMatchRef.current || incomingInviteRef.current) {
+            void channel.send({
+              type: 'broadcast',
+              event: 'duel:declined',
+              payload: {
+                inviteId: invite.inviteId,
+                toClientId: invite.challenger.clientId,
+                byNickname: userRef.current?.nickname || 'Player'
+              }
+            });
+            return;
+          }
+          setIncomingInvite(invite);
+        })
+        .on('broadcast', { event: 'duel:cancelled' }, ({ payload }) => {
+          if (!alive || !payload?.inviteId) return;
+          if (payload.targetClientId && payload.targetClientId !== myClientId) return;
+          setIncomingInvite((prev) => (prev?.inviteId === payload.inviteId ? null : prev));
+        })
+        .on('broadcast', { event: 'duel:declined' }, ({ payload }) => {
+          if (!alive || !payload?.inviteId) return;
+          if (payload.toClientId && payload.toClientId !== myClientId) return;
+          setOutgoingInvite((prev) => (prev?.inviteId === payload.inviteId ? null : prev));
+          setDuelError(`${payload.byNickname || 'Player'} declined your challenge.`);
+        })
+        .on('broadcast', { event: 'duel:start' }, ({ payload }) => {
+          if (!alive || !payload?.match) return;
+          const match: ActiveDuelMatch = payload.match;
+          if (match.playerA.clientId !== myClientId && match.playerB.clientId !== myClientId) return;
+          startMatchLocally(match);
+        })
+        .on('broadcast', { event: 'duel:progress' }, ({ payload }) => {
+          if (!alive || !payload) return;
+          if (payload.matchId !== activeMatchRef.current?.matchId || payload.fromClientId === myClientId) return;
+          setOpponentProgress((prev) => ({
+            ...prev,
+            answeredCount: Number(payload.answeredCount || 0),
+            correctCount: Number(payload.correctCount || 0)
+          }));
+        })
+        .on('broadcast', { event: 'duel:finish' }, ({ payload }) => {
+          if (!alive || !payload) return;
+          const currentMatch = activeMatchRef.current;
+          if (!currentMatch || payload.matchId !== currentMatch.matchId || payload.fromClientId === myClientId) return;
+
+          if (!matchSubmissionsRef.current[currentMatch.matchId]) {
+            matchSubmissionsRef.current[currentMatch.matchId] = {};
+          }
+          matchSubmissionsRef.current[currentMatch.matchId][payload.fromClientId] = {
+            score: Number(payload.score || 0),
+            totalQuestions: Number(payload.totalQuestions || currentMatch.problems.length),
+            timeSeconds: Number(payload.timeSeconds || 0)
+          };
+
+          setOpponentProgress((prev) => ({
+            answeredCount: prev?.answeredCount || 0,
+            correctCount: Number(payload.score || 0),
+            finished: true,
+            score: Number(payload.score || 0),
+            timeSeconds: Number(payload.timeSeconds || 0)
+          }));
+
+          const subs = matchSubmissionsRef.current[currentMatch.matchId];
+          if (subs[currentMatch.playerA.clientId] && subs[currentMatch.playerB.clientId]) {
+            finalizeRealtimeMatch(currentMatch);
+          }
+        })
+        .subscribe((status) => {
+          if (!alive) return;
+          if (status === 'SUBSCRIBED') {
+            setConnected(true);
+            const player = buildPresencePayload();
+            if (player) {
+              void channel.track(player);
+            }
+          } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            setConnected(false);
+          }
+        });
+
+      return () => {
+        alive = false;
+        if (opponentDisconnectTimerRef.current) {
+          window.clearTimeout(opponentDisconnectTimerRef.current);
+          opponentDisconnectTimerRef.current = null;
+        }
+        realtimeChannelRef.current = null;
+        void supabase.removeChannel(channel);
+      };
+    }
+
+    // Explicit WS server or local Express server (/ws) fallback
+    if (isVercelStaticHost() && !configuredDuelWsUrl) {
+      setConnected(false);
+      setOnlinePlayers([]);
+      return () => {
+        alive = false;
+      };
+    }
+
     let reconnectTimer: number | null = null;
     let attempt = 0;
 
-    const connect = () => {
+    const connectWs = () => {
       if (!alive) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${protocol}//${window.location.host}/ws`;
+      const url = configuredDuelWsUrl || `${protocol}//${window.location.host}/ws`;
       const ws = new WebSocket(url);
       wsRef.current = ws;
 
@@ -287,26 +630,7 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
           } else if (msg.type === 'duel:error') {
             setDuelError(msg.message || 'Could not complete duel action.');
           } else if (msg.type === 'duel:start' && msg.match) {
-            const match: ActiveDuelMatch = msg.match;
-            setIncomingInvite(null);
-            setOutgoingInvite(null);
-            setLastResult(null);
-            setOpponentProgress({ answeredCount: 0, correctCount: 0 });
-            setActiveMatch(match);
-
-            // Escrow my stake once per matchId
-            if (!escrowedMatchesRef.current.has(match.matchId)) {
-              escrowedMatchesRef.current.add(match.matchId);
-              const meIsA = match.playerA.clientId === myClientId;
-              if (match.wagerType === 'coins') {
-                spendCoins(match.wagerCoins);
-              } else {
-                const myCardId = meIsA ? match.playerACardId : match.playerBCardId;
-                if (myCardId) {
-                  consumeCharacterCopy(myCardId);
-                }
-              }
-            }
+            startMatchLocally(msg.match);
           } else if (msg.type === 'duel:opponent-progress') {
             setOpponentProgress((prev) => ({
               ...prev,
@@ -325,72 +649,10 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const record: DuelMatchRecord = msg.record;
             const currentMatch = activeMatchRef.current;
             setActiveMatch(null);
+            activeMatchRef.current = null;
             setOpponentProgress(null);
             setLastResult(record);
-
-            if (!settledMatchesRef.current.has(record.id)) {
-              settledMatchesRef.current.add(record.id);
-              const currentEmail = userRef.current?.email?.toLowerCase();
-              const isDraw = record.winnerEmail === 'draw';
-              const iWon = !isDraw && currentEmail && record.winnerEmail.toLowerCase() === currentEmail;
-              const meIsA = currentEmail && record.playerA.email.toLowerCase() === currentEmail;
-              const myCardId = meIsA ? record.playerACardId : record.playerBCardId;
-              const oppCardId = meIsA ? record.playerBCardId : record.playerACardId;
-
-              if (record.wagerType === 'coins' && record.wagerCoins) {
-                if (isDraw) {
-                  addCoins(record.wagerCoins);
-                  recordDuelResult('draw');
-                } else if (iWon) {
-                  addCoins(record.wagerCoins * 2);
-                  recordDuelResult('win');
-                } else {
-                  recordDuelResult('loss');
-                }
-              } else if (record.wagerType === 'character') {
-                if (isDraw) {
-                  if (myCardId) grantCharacterCopy(myCardId);
-                  recordDuelResult('draw');
-                } else if (iWon) {
-                  if (myCardId) grantCharacterCopy(myCardId);
-                  if (oppCardId) grantCharacterCopy(oppCardId);
-                  recordDuelResult('win');
-                } else {
-                  recordDuelResult('loss');
-                }
-              } else if (currentMatch) {
-                recordDuelResult(isDraw ? 'draw' : iWon ? 'win' : 'loss');
-              }
-
-              if (isSupabaseConfigured) {
-                Promise.resolve(
-                  supabase.rpc('record_duel_match', {
-                    p_id: record.id,
-                    p_created_at: record.createdAt,
-                    p_player_a_email: record.playerA.email,
-                    p_player_a_nickname: record.playerA.nickname,
-                    p_player_a_equipped_id: record.playerA.equippedCharacterId || '',
-                    p_player_a_score: record.playerA.score,
-                    p_player_a_total: record.playerA.totalQuestions,
-                    p_player_a_time_seconds: record.playerA.timeSeconds,
-                    p_player_b_email: record.playerB.email,
-                    p_player_b_nickname: record.playerB.nickname,
-                    p_player_b_equipped_id: record.playerB.equippedCharacterId || '',
-                    p_player_b_score: record.playerB.score,
-                    p_player_b_total: record.playerB.totalQuestions,
-                    p_player_b_time_seconds: record.playerB.timeSeconds,
-                    p_winner_email: record.winnerEmail,
-                    p_wager_type: record.wagerType,
-                    p_wager_coins: record.wagerCoins ?? null,
-                    p_player_a_card_id: record.playerACardId ?? null,
-                    p_player_b_card_id: record.playerBCardId ?? null,
-                    p_question_type_label_en: record.questionTypeLabelEn,
-                    p_question_type_label_ar: record.questionTypeLabelAr,
-                    p_question_count: record.questionCount
-                  })
-                ).catch(() => {});
-              }
-            }
+            settleMatchRecord(record, Boolean(currentMatch));
           }
         } catch (err) {
           console.error('WS parse error:', err);
@@ -402,7 +664,7 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setConnected(false);
         const delay = Math.min(4000, 500 * Math.pow(1.5, attempt));
         attempt += 1;
-        reconnectTimer = window.setTimeout(connect, delay);
+        reconnectTimer = window.setTimeout(connectWs, delay);
       };
 
       ws.onerror = () => {
@@ -410,7 +672,21 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     };
 
-    connect();
+    if (configuredDuelWsUrl) {
+      connectWs();
+    } else {
+      fetch('/api/health')
+        .then((res) => {
+          const ct = res.headers.get('content-type') || '';
+          return res.ok && ct.includes('application/json') ? res.json() : null;
+        })
+        .then((health) => {
+          if (alive && health?.ok) {
+            connectWs();
+          }
+        })
+        .catch(() => {});
+    }
 
     return () => {
       alive = false;
@@ -425,18 +701,20 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
     user?.role,
     myClientId,
     buildPresencePayload,
-    spendCoins,
-    addCoins,
-    grantCharacterCopy,
-    consumeCharacterCopy,
-    recordDuelResult
+    startMatchLocally,
+    settleMatchRecord,
+    finalizeRealtimeMatch
   ]);
 
   // Re-register updated user stats/coins/inventory whenever user changes
   useEffect(() => {
     if (!connected) return;
     const player = buildPresencePayload();
-    if (player) {
+    if (!player) return;
+
+    if (shouldUseSupabaseRealtime() && realtimeChannelRef.current) {
+      void realtimeChannelRef.current.track(player);
+    } else {
       sendWs({ type: 'presence:register', player });
     }
   }, [
@@ -460,15 +738,86 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       examConfig: DuelExamConfig;
     }) => {
       setDuelError(null);
+
+      if (shouldUseSupabaseRealtime()) {
+        const channel = realtimeChannelRef.current;
+        const challenger = buildPresencePayload();
+        const target = onlinePlayersRef.current.find((p) => p.clientId === params.targetClientId);
+        if (!channel || !connected || !challenger) {
+          setDuelError('Connecting to live duel lobby... please try again in a second.');
+          return;
+        }
+        if (!target) {
+          setDuelError('Opponent is no longer online.');
+          return;
+        }
+        if (challenger.status === 'in-duel' || target.status === 'in-duel') {
+          setDuelError('One of the players is already in a match.');
+          return;
+        }
+
+        const wagerType: DuelWagerType = params.wagerType === 'character' ? 'character' : 'coins';
+        const wagerCoins = Math.max(1000, Math.floor(Number(params.wagerCoins) || 1000));
+
+        if (wagerType === 'coins') {
+          if (challenger.coins < wagerCoins) {
+            setDuelError('You do not have enough coins for this wager.');
+            return;
+          }
+          if (target.coins < wagerCoins) {
+            setDuelError(`${target.nickname} does not have ${wagerCoins.toLocaleString()} coins.`);
+            return;
+          }
+        } else {
+          const cardId = String(params.challengerCardId || '');
+          if (!cardId || (challenger.characterCounts?.[cardId] || 0) < 1) {
+            setDuelError('Select a valid player card you own to wager.');
+            return;
+          }
+          if (!target.unlockedCharacters || target.unlockedCharacters.length === 0) {
+            setDuelError(`${target.nickname} has no player cards to wager yet.`);
+            return;
+          }
+        }
+
+        const invite: PendingDuelInvite = {
+          inviteId: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          challenger,
+          target,
+          wagerType,
+          wagerCoins,
+          challengerCardId: params.challengerCardId,
+          examConfig: params.examConfig,
+          createdAt: Date.now()
+        };
+        setOutgoingInvite(invite);
+        void channel.send({
+          type: 'broadcast',
+          event: 'duel:invite',
+          payload: { invite }
+        });
+        return;
+      }
+
       if (!sendWs({ type: 'duel:invite', ...params })) {
         setDuelError('Connecting to duel server... please try again in a second.');
       }
     },
-    [sendWs]
+    [connected, buildPresencePayload, sendWs]
   );
 
   const cancelInvite = useCallback(
     (inviteId: string) => {
+      if (shouldUseSupabaseRealtime() && realtimeChannelRef.current) {
+        const targetClientId = outgoingInviteRef.current?.target.clientId;
+        setOutgoingInvite(null);
+        void realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'duel:cancelled',
+          payload: { inviteId, targetClientId }
+        });
+        return;
+      }
       sendWs({ type: 'duel:cancel', inviteId });
       setOutgoingInvite(null);
     },
@@ -482,13 +831,76 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       opponentDraft?: { questionCount: number; timeLimitSeconds: number }
     ) => {
       setDuelError(null);
+
+      if (shouldUseSupabaseRealtime()) {
+        const channel = realtimeChannelRef.current;
+        const invite = incomingInviteRef.current;
+        const me = buildPresencePayload('in-duel');
+        if (!channel || !invite || invite.inviteId !== inviteId || !me) {
+          setDuelError('Challenge expired or was cancelled.');
+          setIncomingInvite(null);
+          return;
+        }
+        const latestChallenger =
+          onlinePlayersRef.current.find((p) => p.clientId === invite.challenger.clientId) || invite.challenger;
+
+        if (invite.wagerType === 'coins') {
+          if (latestChallenger.coins < invite.wagerCoins || me.coins < invite.wagerCoins) {
+            setDuelError('Insufficient coins to start duel.');
+            setIncomingInvite(null);
+            return;
+          }
+        } else {
+          const cardId = String(opponentCardId || '');
+          if (!cardId || (me.characterCounts?.[cardId] || 0) < 1) {
+            setDuelError('Choose one of your owned players to wager!');
+            return;
+          }
+        }
+
+        const { finalExam, problems } = resolveFinalDuelExamConfig(invite.examConfig, opponentDraft);
+        const match: ActiveDuelMatch = {
+          matchId: `duel-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          playerA: { ...latestChallenger, status: 'in-duel' },
+          playerB: me,
+          wagerType: invite.wagerType,
+          wagerCoins: invite.wagerCoins,
+          playerACardId: invite.challengerCardId,
+          playerBCardId: opponentCardId,
+          examConfig: finalExam,
+          problems
+        };
+
+        void channel.send({
+          type: 'broadcast',
+          event: 'duel:start',
+          payload: { match }
+        });
+        startMatchLocally(match);
+        return;
+      }
+
       sendWs({ type: 'duel:accept', inviteId, opponentCardId, opponentDraft });
     },
-    [sendWs]
+    [buildPresencePayload, startMatchLocally, sendWs]
   );
 
   const declineInvite = useCallback(
     (inviteId: string) => {
+      if (shouldUseSupabaseRealtime() && realtimeChannelRef.current) {
+        const toClientId = incomingInviteRef.current?.challenger.clientId;
+        setIncomingInvite(null);
+        void realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'duel:declined',
+          payload: {
+            inviteId,
+            toClientId,
+            byNickname: userRef.current?.nickname || 'Player'
+          }
+        });
+        return;
+      }
       sendWs({ type: 'duel:decline', inviteId });
       setIncomingInvite(null);
     },
@@ -497,16 +909,49 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const sendProgress = useCallback(
     (matchId: string, answeredCount: number, correctCount: number) => {
+      if (shouldUseSupabaseRealtime() && realtimeChannelRef.current) {
+        void realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'duel:progress',
+          payload: { matchId, fromClientId: myClientId, answeredCount, correctCount }
+        });
+        return;
+      }
       sendWs({ type: 'duel:progress', matchId, answeredCount, correctCount });
     },
-    [sendWs]
+    [myClientId, sendWs]
   );
 
   const submitMatchResult = useCallback(
     (matchId: string, score: number, totalQuestions: number, timeSeconds: number) => {
+      if (shouldUseSupabaseRealtime() && realtimeChannelRef.current) {
+        const currentMatch = activeMatchRef.current;
+        if (!currentMatch || currentMatch.matchId !== matchId) return;
+
+        if (!matchSubmissionsRef.current[matchId]) {
+          matchSubmissionsRef.current[matchId] = {};
+        }
+        matchSubmissionsRef.current[matchId][myClientId] = {
+          score,
+          totalQuestions,
+          timeSeconds
+        };
+
+        void realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'duel:finish',
+          payload: { matchId, fromClientId: myClientId, score, totalQuestions, timeSeconds }
+        });
+
+        const subs = matchSubmissionsRef.current[matchId];
+        if (subs[currentMatch.playerA.clientId] && subs[currentMatch.playerB.clientId]) {
+          finalizeRealtimeMatch(currentMatch);
+        }
+        return;
+      }
       sendWs({ type: 'duel:finish', matchId, score, totalQuestions, timeSeconds });
     },
-    [sendWs]
+    [myClientId, finalizeRealtimeMatch, sendWs]
   );
 
   const clearDuelError = useCallback(() => setDuelError(null), []);

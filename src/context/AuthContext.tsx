@@ -367,6 +367,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     throw new Error('رمز المعلم غير صحيح / Invalid teacher passcode.');
   }, []);
 
+  const formatSupabaseError = (err: unknown): string => {
+    if (!err) return 'Unknown error';
+    if (err instanceof Error) return err.message;
+    if (typeof err === 'object') {
+      const obj = err as Record<string, unknown>;
+      const msg = [obj.message, obj.details, obj.hint, obj.code].filter(Boolean).join(' | ');
+      if (msg) return msg;
+      try {
+        return JSON.stringify(obj);
+      } catch {
+        return String(err);
+      }
+    }
+    return String(err);
+  };
+
+  const clampPgInt = (val: unknown, fallback = 0, max = 2000000000): number => {
+    const n = Math.floor(Number(val));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(0, Math.min(max, n));
+  };
+
   const refreshStudentRoster = useCallback(async () => {
     if (teacherPasscodeRef.current) {
       await loadTeacherRoster(teacherPasscodeRef.current);
@@ -378,8 +400,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     const { data, error } = await supabase.rpc('get_public_leaderboard');
     if (error) {
-      console.error('Could not load Supabase leaderboard:', error.message);
-      throw error;
+      console.warn('Could not load Supabase leaderboard:', formatSupabaseError(error));
+      try {
+        const { data: selfRows } = await supabase
+          .from('profiles')
+          .select('id, nickname, email, coins, equipped_character_id, unlocked_characters, stats, updated_at')
+          .eq('role', 'student')
+          .order('coins', { ascending: false })
+          .limit(50);
+        if (Array.isArray(selfRows) && selfRows.length > 0) {
+          setStudentRoster(selfRows.map(mapRosterRow));
+          return;
+        }
+      } catch {
+        // ignore fallback query errors
+      }
+      setStudentRoster((prev) => (prev.length > 0 ? prev : buildLocalRoster()));
+      return;
     }
     setStudentRoster((data || []).map(mapRosterRow));
   }, [loadTeacherRoster]);
@@ -391,7 +428,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       email: profile.email,
       nickname: profile.nickname,
       role: 'student',
-      coins: profile.coins,
+      coins: clampPgInt(profile.coins, 0),
       unlocked_characters: profile.unlockedCharacters,
       equipped_character_id: profile.equippedCharacterId,
       stats: profile.stats,
@@ -399,42 +436,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       updated_at: new Date().toISOString()
     };
 
-    const fullPayload = {
+    const streakPayload = {
       ...basePayload,
-      daily_streak: profile.stats.dailyStreak ?? 1,
-      last_active_date: profile.stats.lastActiveDate || getTodayDateKey(),
-      character_counts: profile.characterCounts || {},
-      duel_wins: profile.stats.duelWins ?? 0,
-      duel_losses: profile.stats.duelLosses ?? 0
+      daily_streak: clampPgInt(profile.stats.dailyStreak, 1),
+      last_active_date: profile.stats.lastActiveDate || getTodayDateKey()
     };
 
-    const { error } = await supabase.from('profiles').upsert(fullPayload, { onConflict: 'id' });
-    if (error) {
-      // Fallback if optional SQL migration columns haven't been added yet
-      const msg = error.message || '';
-      if (
+    const fullPayload = {
+      ...streakPayload,
+      character_counts: profile.characterCounts || {},
+      duel_wins: clampPgInt(profile.stats.duelWins, 0),
+      duel_losses: clampPgInt(profile.stats.duelLosses, 0)
+    };
+
+    const isMissingColumnErr = (err: any) => {
+      const msg = String(err?.message || '').toLowerCase();
+      const code = String(err?.code || '');
+      return (
+        code === 'PGRST204' ||
+        code === '42703' ||
+        msg.includes('schema cache') ||
+        msg.includes('column') ||
         msg.includes('daily_streak') ||
         msg.includes('last_active_date') ||
         msg.includes('character_counts') ||
         msg.includes('duel_wins') ||
         msg.includes('duel_losses')
-      ) {
-        const { error: fallbackErr } = await supabase.from('profiles').upsert(basePayload, { onConflict: 'id' });
-        if (fallbackErr) {
-          console.error('Supabase profile save failed:', fallbackErr.message);
-          throw fallbackErr;
-        }
-        return;
+      );
+    };
+
+    const { error } = await supabase.from('profiles').upsert(fullPayload, { onConflict: 'id' });
+    if (!error) return;
+
+    if (isMissingColumnErr(error)) {
+      const { error: streakErr } = await supabase.from('profiles').upsert(streakPayload, { onConflict: 'id' });
+      if (!streakErr) return;
+      if (isMissingColumnErr(streakErr)) {
+        const { error: baseErr } = await supabase.from('profiles').upsert(basePayload, { onConflict: 'id' });
+        if (!baseErr) return;
+        throw new Error(formatSupabaseError(baseErr));
       }
-      console.error('Supabase profile save failed:', error.message);
-      throw error;
+      throw new Error(formatSupabaseError(streakErr));
     }
+
+    throw new Error(formatSupabaseError(error));
   };
 
   const loadCloudProfile = async (authId: string, email: string) => {
-    const { data, error } = await supabase.from('profiles').select('*').eq('id', authId).maybeSingle();
-    if (error) throw error;
-
     let cachedProfile: UserAccount | null = null;
     try {
       const cached = localStorage.getItem(`kids_center_user_${email.toLowerCase()}`);
@@ -445,6 +493,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     } catch { /* Ignore invalid local cache. */ }
+
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', authId).maybeSingle();
+    if (error) {
+      console.warn('Supabase profile read warning:', formatSupabaseError(error));
+      if (cachedProfile) {
+        setAuthUserId(authId);
+        setUser(cachedProfile);
+        localStorage.setItem('kids_center_active_email', cachedProfile.email.toLowerCase());
+        return;
+      }
+      throw new Error(formatSupabaseError(error));
+    }
 
     const cloudProfile = data
       ? mapProfile(data, email)
@@ -531,7 +591,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (!data || streakUpdated || JSON.stringify(profile) !== JSON.stringify(cloudProfile)) {
-      await persistProfile(authId, profile);
+      try {
+        await persistProfile(authId, profile);
+      } catch (persistErr) {
+        console.warn('Cloud profile save deferred:', formatSupabaseError(persistErr));
+      }
     }
     setAuthUserId(authId);
     setUser(profile);
@@ -605,10 +669,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       const promise = (async () => {
         try {
-          await loadCloudProfile(uid, email);
-          await refreshStudentRoster();
-        } catch (e) {
-          console.error('Could not sync cloud player data:', e);
+          try {
+            await loadCloudProfile(uid, email);
+          } catch (e) {
+            console.warn('Could not load cloud player profile:', formatSupabaseError(e));
+            return;
+          }
+          try {
+            await refreshStudentRoster();
+          } catch (e) {
+            // A leaderboard RPC/schema issue must not be reported as a player-profile sync failure.
+            console.warn('Could not refresh cloud student leaderboard:', formatSupabaseError(e));
+          }
         } finally {
           if (inFlightSyncRef.current?.key === uid) {
             inFlightSyncRef.current = null;
@@ -684,9 +756,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (activeUid && compacted.role === 'student') {
       pendingSave.current = pendingSave.current
         .catch(() => undefined)
-        .then(() => persistProfile(activeUid, compacted))
-        .then(() => refreshStudentRoster())
-        .catch(e => console.error('Could not sync player progress to Supabase:', e));
+        .then(async () => {
+          await persistProfile(activeUid, compacted);
+          try {
+            await refreshStudentRoster();
+          } catch (e) {
+            console.error('Player data was saved, but the leaderboard could not refresh:', e);
+          }
+        })
+        .catch(e => console.error('Could not save player progress to Supabase:', e));
     }
   }, [refreshStudentRoster]);
 
@@ -735,7 +813,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setTeacherPasscode(null);
       teacherPasscodeRef.current = null;
       await loadCloudProfile(data.user.id, data.user.email);
-      await refreshStudentRoster();
+      try {
+        await refreshStudentRoster();
+      } catch (rosterError) {
+        console.error('Profile loaded successfully, but the leaderboard could not refresh:', rosterError);
+      }
       setIsAuthModalOpen(false);
       return { success: true, message: `Welcome back, ${cleanEmail}!` };
     } catch (e: any) {
@@ -826,7 +908,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthUserId(data.user.id);
       authUserIdRef.current = data.user.id;
       setUser(newProfile);
-      await refreshStudentRoster();
+      try {
+        await refreshStudentRoster();
+      } catch (rosterError) {
+        console.error('Account created successfully, but the leaderboard could not refresh:', rosterError);
+      }
       setIsAuthModalOpen(false);
       return { success: true, message: `Welcome, ${cleanNickname}!` };
     } catch (e: any) {
