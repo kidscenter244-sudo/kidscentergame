@@ -9,10 +9,6 @@ import {
   OnlinePlayerPresence
 } from '../types';
 
-// Vercel serves the frontend but does not host this repository's persistent ws server.
-// Configure VITE_DUEL_WS_URL with a separately hosted WebSocket server to enable live duels.
-const configuredDuelWsUrl = String(import.meta.env.VITE_DUEL_WS_URL || '').trim();
-
 export interface PendingDuelInvite {
   inviteId: string;
   challenger: OnlinePlayerPresence;
@@ -246,20 +242,10 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let reconnectTimer: number | null = null;
     let attempt = 0;
 
-    // Never repeatedly call /ws on Vercel: server.ts is a persistent Node server,
-    // while a Vercel Vite deployment only serves the frontend bundle.
-    if (window.location.hostname.endsWith('.vercel.app') && !configuredDuelWsUrl) {
-      setConnected(false);
-      setOnlinePlayers([]);
-      return () => {
-        alive = false;
-      };
-    }
-
     const connect = () => {
       if (!alive) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = configuredDuelWsUrl || `${protocol}//${window.location.host}/ws`;
+      const url = `${protocol}//${window.location.host}/ws`;
       const ws = new WebSocket(url);
       wsRef.current = ws;
 

@@ -605,18 +605,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       const promise = (async () => {
         try {
-          try {
-            await loadCloudProfile(uid, email);
-          } catch (e) {
-            console.error('Could not load cloud player profile:', e);
-            return;
-          }
-          try {
-            await refreshStudentRoster();
-          } catch (e) {
-            // A leaderboard RPC/schema issue must not be reported as a player-profile sync failure.
-            console.error('Could not refresh cloud student leaderboard:', e);
-          }
+          await loadCloudProfile(uid, email);
+          await refreshStudentRoster();
+        } catch (e) {
+          console.error('Could not sync cloud player data:', e);
         } finally {
           if (inFlightSyncRef.current?.key === uid) {
             inFlightSyncRef.current = null;
@@ -692,15 +684,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (activeUid && compacted.role === 'student') {
       pendingSave.current = pendingSave.current
         .catch(() => undefined)
-        .then(async () => {
-          await persistProfile(activeUid, compacted);
-          try {
-            await refreshStudentRoster();
-          } catch (e) {
-            console.error('Player data was saved, but the leaderboard could not refresh:', e);
-          }
-        })
-        .catch(e => console.error('Could not save player progress to Supabase:', e));
+        .then(() => persistProfile(activeUid, compacted))
+        .then(() => refreshStudentRoster())
+        .catch(e => console.error('Could not sync player progress to Supabase:', e));
     }
   }, [refreshStudentRoster]);
 
@@ -749,11 +735,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setTeacherPasscode(null);
       teacherPasscodeRef.current = null;
       await loadCloudProfile(data.user.id, data.user.email);
-      try {
-        await refreshStudentRoster();
-      } catch (rosterError) {
-        console.error('Profile loaded successfully, but the leaderboard could not refresh:', rosterError);
-      }
+      await refreshStudentRoster();
       setIsAuthModalOpen(false);
       return { success: true, message: `Welcome back, ${cleanEmail}!` };
     } catch (e: any) {
@@ -844,11 +826,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthUserId(data.user.id);
       authUserIdRef.current = data.user.id;
       setUser(newProfile);
-      try {
-        await refreshStudentRoster();
-      } catch (rosterError) {
-        console.error('Account created successfully, but the leaderboard could not refresh:', rosterError);
-      }
+      await refreshStudentRoster();
       setIsAuthModalOpen(false);
       return { success: true, message: `Welcome, ${cleanNickname}!` };
     } catch (e: any) {
