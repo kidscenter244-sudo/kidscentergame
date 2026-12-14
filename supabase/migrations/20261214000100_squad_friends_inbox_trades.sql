@@ -259,7 +259,19 @@ create policy "Users can view their own card trades"
   to authenticated
   using (auth.uid() = sender_id or auth.uid() = receiver_id);
 
-grant select on public.card_trades to authenticated;
+drop policy if exists "Users can insert card trades as sender" on public.card_trades;
+create policy "Users can insert card trades as sender"
+  on public.card_trades for insert
+  to authenticated
+  with check (auth.uid() = sender_id);
+
+drop policy if exists "Participants can update card trades" on public.card_trades;
+create policy "Participants can update card trades"
+  on public.card_trades for update
+  to authenticated
+  using (auth.uid() = sender_id or auth.uid() = receiver_id);
+
+grant select, insert, update on public.card_trades to authenticated;
 
 -- 5. Helper function to normalize effective card counts jsonb for a profile
 create or replace function public.effective_card_counts(
