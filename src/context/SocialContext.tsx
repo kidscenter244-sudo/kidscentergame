@@ -1,5 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { CardTradeRecord, FriendRequestRecord, PublicPlayerProfile, UserAccount } from '../types';
+import {
+  CardTradeRecord,
+  FriendRequestRecord,
+  PublicPlayerProfile,
+  SocialOutboxState,
+  StudentRosterRecord,
+  UserAccount
+} from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { createEmptySquad, normalizeSquad, useAuth } from './AuthContext';
 
@@ -170,18 +177,40 @@ const mapRawCardTrade = (tr: any): CardTradeRecord => ({
   updatedAt: tr.updated_at || tr.updatedAt ? String(tr.updated_at || tr.updatedAt) : undefined
 });
 
-const SQL_SETUP_NOTICE =
-  'يرجى تشغيل كود SQL المحدّث في Supabase SQL Editor (20261214000100_squad_friends_inbox_trades.sql) لتفعيل الصداقات والتبديل / Please run the SQL migration in Supabase SQL Editor.';
+const partyMatchesNode = (
+  targetId: string | undefined,
+  targetEmail: string | undefined,
+  nodeId: string,
+  nodeEmail: string
+): boolean => {
+  const tid = (targetId || '').trim().toLowerCase();
+  const tem = (targetEmail || '').trim().toLowerCase();
+  const nid = nodeId.trim().toLowerCase();
+  const nem = nodeEmail.trim().toLowerCase();
+  if (tid && (tid === nid || (nem && tid === nem))) return true;
+  if (tem && ((nem && tem === nem) || tem === nid)) return true;
+  return false;
+};
 
 const SocialContext = createContext<SocialContextType | undefined>(undefined);
 
 export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, authUserId, studentRoster, reloadProfile, applyCardTradeSettlement } = useAuth();
+  const {
+    user,
+    authUserId,
+    studentRoster,
+    refreshStudentRoster,
+    reloadProfile,
+    applyCardTradeSettlement,
+    updateSocialOutbox
+  } = useAuth();
   const [friendRequests, setFriendRequests] = useState<FriendRequestRecord[]>([]);
   const [cardTrades, setCardTrades] = useState<CardTradeRecord[]>([]);
   const syncedAcceptedTradeIdsRef = useRef<Set<string>>(new Set());
   const useFallbackTransportRef = useRef<boolean>(false);
   const serverSocialAvailableRef = useRef<boolean | null>(null);
+  const tablesSocialAvailableRef = useRef<boolean | null>(null);
+  const broadcastChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
 
   const myEmail = (user?.email || '').trim().toLowerCase();
   const myUid = (authUserId || '').trim().toLowerCase();
@@ -202,10 +231,15 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const clean = identifier.trim();
       const lower = clean.toLowerCase();
       const rosterMatch = studentRoster.find(
-        (r) => r.email.toLowerCase() === lower || r.id.toLowerCase() === lower
+        (r) =>
+          r.email.toLowerCase() === lower ||
+          r.id.toLowerCase() === lower ||
+          r.socialOutbox?.email?.toLowerCase() === lower
       );
       const email =
-        rosterMatch?.email?.trim().toLowerCase() || (lower.includes('@') ? lower : '');
+        rosterMatch?.email?.trim().toLowerCase() ||
+        rosterMatch?.socialOutbox?.email?.trim().toLowerCase() ||
+        (lower.includes('@') ? lower : '');
       const uid =
         rosterMatch && isUuidLike(rosterMatch.id)
           ? rosterMatch.id.toLowerCase()
@@ -234,6 +268,19 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [resolveTargetDetails]
   );
+
+  const pingSocialBroadcast = useCallback(() => {
+    if (!isSupabaseConfigured || !broadcastChannelRef.current) return;
+    try {
+      void broadcastChannelRef.current.send({
+        type: 'broadcast',
+        event: 'social:refresh',
+        payload: { from: myUid || myEmail, ts: Date.now() }
+      });
+    } catch {
+      // ignore broadcast errors
+    }
+  }, [myUid, myEmail]);
 
   const settleServerPendingTrades = useCallback(
     (settlements: Array<{ tradeId: string; removeCardId: string; addCardId: string }>) => {
@@ -264,7 +311,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [myEmail, myUid, applyCardTradeSettlement]
   );
 
-  const settleAcceptedTableTradesForSender = useCallback(
+  const settleAcceptedTradesForSender = useCallback(
     (trades: CardTradeRecord[]) => {
       if (!myEmail || trades.length === 0) return;
       const settledKey = `kids_center_settled_trades_${myEmail}`;
@@ -290,6 +337,141 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     },
     [myEmail, isMe, applyCardTradeSettlement]
+  );
+
+  const rebuildFromOutbox = useCallback(
+    (rosterInput?: StudentRosterRecord[], outboxOverride?: SocialOutboxState) => {
+      const roster = rosterInput || studentRoster;
+      const nodes: Array<{
+        id: string;
+        email: string;
+        name: string;
+        equippedCharacterId: string;
+        outbox: SocialOutboxState;
+      }> = [];
+
+      let sawSelf = false;
+      for (const r of roster) {
+        const rId = (r.id || '').toLowerCase();
+        const rEmail = (r.email || r.socialOutbox?.email || '').toLowerCase();
+        const isSelfRow = isMe(rEmail, rId);
+        if (isSelfRow) {
+          sawSelf = true;
+          nodes.push({
+            id: myUid || rId,
+            email: myEmail || rEmail,
+            name: user?.nickname || r.name,
+            equippedCharacterId: user?.equippedCharacterId || r.equippedCharacterId,
+            outbox: outboxOverride || user?.stats?.socialOutbox || r.socialOutbox || {}
+          });
+        } else {
+          nodes.push({
+            id: rId,
+            email: rEmail,
+            name: r.name,
+            equippedCharacterId: r.equippedCharacterId,
+            outbox: r.socialOutbox || {}
+          });
+        }
+      }
+
+      if (!sawSelf && (myUid || myEmail)) {
+        nodes.push({
+          id: myUid || myEmail,
+          email: myEmail,
+          name: user?.nickname || myEmail.split('@')[0],
+          equippedCharacterId: user?.equippedCharacterId || '',
+          outbox: outboxOverride || user?.stats?.socialOutbox || {}
+        });
+      }
+
+      const findNode = (id?: string, email?: string) =>
+        nodes.find((n) => partyMatchesNode(id, email, n.id, n.email));
+
+      const builtReqs: FriendRequestRecord[] = [];
+      for (const sender of nodes) {
+        for (const req of sender.outbox.friendRequests || []) {
+          if (!req?.id) continue;
+          const receiver = findNode(req.toId, req.toEmail);
+          let status: FriendRequestRecord['status'] =
+            req.status === 'cancelled' ? 'declined' : 'pending';
+
+          if (status === 'pending' && receiver) {
+            const resp = (receiver.outbox.friendResponses || []).find((rp) => rp.requestId === req.id);
+            if (resp && (resp.status === 'accepted' || resp.status === 'declined')) {
+              status = resp.status;
+            }
+          }
+
+          const recId = receiver?.id || req.toId?.toLowerCase() || '';
+          const recEmail = receiver?.email || req.toEmail?.toLowerCase() || recId;
+          const senEmail = sender.email || sender.id;
+
+          if (isMe(senEmail, sender.id) || isMe(recEmail, recId)) {
+            builtReqs.push({
+              id: req.id,
+              senderId: sender.id,
+              senderEmail: senEmail,
+              senderNickname: sender.name,
+              senderAvatarId: sender.equippedCharacterId,
+              receiverId: recId || undefined,
+              receiverEmail: recEmail,
+              receiverNickname: receiver?.name || req.toNickname || recEmail.split('@')[0],
+              receiverAvatarId: receiver?.equippedCharacterId || req.toAvatarId || '',
+              status,
+              createdAt: req.createdAt || new Date().toISOString()
+            });
+          }
+        }
+      }
+
+      const builtTrades: CardTradeRecord[] = [];
+      for (const sender of nodes) {
+        for (const tr of sender.outbox.cardTrades || []) {
+          if (!tr?.id) continue;
+          const receiver = findNode(tr.toId, tr.toEmail);
+          let status: CardTradeRecord['status'] = tr.status === 'cancelled' ? 'cancelled' : 'pending';
+          let updatedAt = tr.updatedAt || tr.createdAt;
+
+          if (status === 'pending' && receiver) {
+            const resp = (receiver.outbox.tradeResponses || []).find((rp) => rp.tradeId === tr.id);
+            if (resp && (resp.status === 'accepted' || resp.status === 'declined')) {
+              status = resp.status;
+              updatedAt = resp.updatedAt || updatedAt;
+            }
+          }
+
+          const recId = receiver?.id || tr.toId?.toLowerCase() || '';
+          const recEmail = receiver?.email || tr.toEmail?.toLowerCase() || recId;
+          const senEmail = sender.email || sender.id;
+
+          if (isMe(senEmail, sender.id) || isMe(recEmail, recId)) {
+            builtTrades.push({
+              id: tr.id,
+              senderId: sender.id,
+              senderEmail: senEmail,
+              senderNickname: sender.name,
+              senderAvatarId: sender.equippedCharacterId,
+              receiverId: recId || undefined,
+              receiverEmail: recEmail,
+              receiverNickname: receiver?.name || tr.toNickname || recEmail.split('@')[0],
+              receiverAvatarId: receiver?.equippedCharacterId || tr.toAvatarId || '',
+              offeredCardId: tr.offeredCardId,
+              requestedCardId: tr.requestedCardId,
+              status,
+              createdAt: tr.createdAt || new Date().toISOString(),
+              updatedAt
+            });
+          }
+        }
+      }
+
+      settleAcceptedTradesForSender(builtTrades);
+      setFriendRequests(builtReqs);
+      setCardTrades(builtTrades);
+      return { builtReqs, builtTrades };
+    },
+    [studentRoster, isMe, myUid, myEmail, user?.nickname, user?.equippedCharacterId, user?.stats?.socialOutbox, settleAcceptedTradesForSender]
   );
 
   const loadInboxFromServer = useCallback(async () => {
@@ -320,6 +502,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [myEmail, myUid, user?.nickname, user?.equippedCharacterId, settleServerPendingTrades]);
 
   const loadInboxFromSupabaseTables = useCallback(async () => {
+    if (tablesSocialAvailableRef.current === false) return false;
     let uid = myUid;
     if (!uid) {
       const { data: authData } = await supabase.auth.getUser();
@@ -341,16 +524,20 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ]);
 
     if (reqsRes.error && tradesRes.error) {
+      if (isMissingSupabaseSocialError(reqsRes.error) || isMissingSupabaseSocialError(tradesRes.error)) {
+        tablesSocialAvailableRef.current = false;
+      }
       return false;
     }
 
+    tablesSocialAvailableRef.current = true;
     const mappedReqs = (Array.isArray(reqsRes.data) ? reqsRes.data : []).map(mapRawFriendRequest);
     const mappedTrades = (Array.isArray(tradesRes.data) ? tradesRes.data : []).map(mapRawCardTrade);
-    settleAcceptedTableTradesForSender(mappedTrades);
+    settleAcceptedTradesForSender(mappedTrades);
     setFriendRequests(mappedReqs);
     setCardTrades(mappedTrades);
     return true;
-  }, [myUid, settleAcceptedTableTradesForSender]);
+  }, [myUid, settleAcceptedTradesForSender]);
 
   const refreshSocialInbox = useCallback(async () => {
     if ((!myEmail && !myUid) || user?.role !== 'student') {
@@ -422,7 +609,11 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (await loadInboxFromServer()) return;
-      await loadInboxFromSupabaseTables();
+      if (await loadInboxFromSupabaseTables()) return;
+
+      // Always-available zero-SQL transport via profiles.stats.socialOutbox + get_public_leaderboard
+      const freshRoster = await refreshStudentRoster();
+      rebuildFromOutbox(freshRoster);
     } catch (e) {
       console.warn('Social inbox refresh warning:', e);
     }
@@ -433,7 +624,9 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     reloadProfile,
     isMe,
     loadInboxFromServer,
-    loadInboxFromSupabaseTables
+    loadInboxFromSupabaseTables,
+    refreshStudentRoster,
+    rebuildFromOutbox
   ]);
 
   useEffect(() => {
@@ -465,7 +658,10 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     let channel: ReturnType<typeof supabase.channel> | null = null;
     if (isSupabaseConfigured) {
       channel = supabase
-        .channel(`social-inbox-${myEmail}`)
+        .channel('kids-center-social-outbox')
+        .on('broadcast', { event: 'social:refresh' }, () => {
+          void refreshSocialInbox();
+        })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'friend_requests' }, () => {
           void refreshSocialInbox();
         })
@@ -473,11 +669,13 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           void refreshSocialInbox();
         })
         .subscribe();
+      broadcastChannelRef.current = channel;
     }
 
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('storage', handleStorage);
+      broadcastChannelRef.current = null;
       if (channel) {
         void supabase.removeChannel(channel);
       }
@@ -661,7 +859,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const totalCorrect = Number(row.total_correct ?? stats.totalCorrect ?? 0);
             return {
               id: String(row.id || clean),
-              email: String(row.email || lower).toLowerCase(),
+              email: String(row.email || stats?.socialOutbox?.email || lower).toLowerCase(),
               nickname: String(row.nickname || fallbackName || 'Player'),
               coins: Number(row.coins ?? 0),
               accuracy: Number(
@@ -685,13 +883,16 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       const rosterMatch = studentRoster.find(
-        (r) => r.email.toLowerCase() === lower || r.id.toLowerCase() === lower
+        (r) =>
+          r.email.toLowerCase() === lower ||
+          r.id.toLowerCase() === lower ||
+          r.socialOutbox?.email?.toLowerCase() === lower
       );
       if (rosterMatch) {
         const counts = extractCounts(rosterMatch);
         return {
           id: rosterMatch.id,
-          email: rosterMatch.email || rosterMatch.id,
+          email: rosterMatch.email || rosterMatch.socialOutbox?.email || rosterMatch.id,
           nickname: rosterMatch.name || fallbackName || 'Player',
           coins: rosterMatch.coins,
           accuracy: rosterMatch.accuracy,
@@ -791,35 +992,76 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           serverSocialAvailableRef.current = false;
         }
 
-        // Direct Supabase table fallback (works on Vercel/static hosts if tables exist)
-        let uid = myUid;
-        if (!uid) {
-          const { data: authData } = await supabase.auth.getUser();
-          uid = (authData?.user?.id || '').toLowerCase();
-        }
-        const receiverUid = resolved.uid || (isUuidLike(cleanTarget) ? cleanTarget : '');
-        if (uid && receiverUid && receiverUid !== uid) {
-          const { error: insertErr } = await supabase.from('friend_requests').insert({
-            sender_id: uid,
-            sender_email: myEmail,
-            sender_nickname: user.nickname,
-            sender_avatar_id: user.equippedCharacterId || '',
-            receiver_id: receiverUid,
-            receiver_email: resolved.email || receiverUid,
-            receiver_nickname: resolved.nickname,
-            receiver_avatar_id: resolved.avatarId,
-            status: 'pending'
-          });
-          if (!insertErr) {
-            await loadInboxFromSupabaseTables();
-            return { ok: true, message: 'Friend request sent!' };
+        if (tablesSocialAvailableRef.current !== false) {
+          let uid = myUid;
+          if (!uid) {
+            const { data: authData } = await supabase.auth.getUser();
+            uid = (authData?.user?.id || '').toLowerCase();
           }
-          if (!isMissingSupabaseSocialError(insertErr)) {
-            return { ok: false, message: insertErr.message || 'Could not send friend request.' };
+          const receiverUid = resolved.uid || (isUuidLike(cleanTarget) ? cleanTarget : '');
+          if (uid && receiverUid && receiverUid !== uid) {
+            const { error: insertErr } = await supabase.from('friend_requests').insert({
+              sender_id: uid,
+              sender_email: myEmail,
+              sender_nickname: user.nickname,
+              sender_avatar_id: user.equippedCharacterId || '',
+              receiver_id: receiverUid,
+              receiver_email: resolved.email || receiverUid,
+              receiver_nickname: resolved.nickname,
+              receiver_avatar_id: resolved.avatarId,
+              status: 'pending'
+            });
+            if (!insertErr) {
+              tablesSocialAvailableRef.current = true;
+              await loadInboxFromSupabaseTables();
+              return { ok: true, message: 'Friend request sent!' };
+            }
+            if (isMissingSupabaseSocialError(insertErr)) {
+              tablesSocialAvailableRef.current = false;
+            } else {
+              return { ok: false, message: insertErr.message || 'Could not send friend request.' };
+            }
           }
         }
 
-        return { ok: false, message: SQL_SETUP_NOTICE };
+        // Zero-SQL Supabase Profile Outbox fallback (works across accounts on Vercel/Static/Any host)
+        if (isFriendWith(cleanTarget)) {
+          return { ok: false, message: 'You are already friends!' };
+        }
+        const state = getFriendshipState(cleanTarget);
+        if (state.status === 'incoming') {
+          return { ok: false, message: 'This player already sent you a friend request! Check your Inbox.' };
+        }
+        if (state.status === 'outgoing') {
+          return { ok: false, message: 'Friend request already sent.' };
+        }
+
+        const newReqItem = {
+          id: `fr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          toId: resolved.uid || (isUuidLike(cleanTarget) ? cleanTarget : undefined),
+          toEmail: resolved.email || undefined,
+          toNickname: resolved.nickname,
+          toAvatarId: resolved.avatarId,
+          status: 'pending' as const,
+          createdAt: new Date().toISOString()
+        };
+
+        let nextOutboxSnapshot: SocialOutboxState = {};
+        await updateSocialOutbox((prev) => {
+          const filtered = (prev.friendRequests || []).filter(
+            (r) => !(r.status !== 'cancelled' && partyMatchesNode(r.toId, r.toEmail, resolved.uid || cleanTarget, resolved.email || cleanTarget))
+          );
+          nextOutboxSnapshot = {
+            ...prev,
+            email: myEmail,
+            friendRequests: [newReqItem, ...filtered].slice(0, 40)
+          };
+          return nextOutboxSnapshot;
+        });
+
+        rebuildFromOutbox(undefined, nextOutboxSnapshot);
+        pingSocialBroadcast();
+        return { ok: true, message: 'Friend request sent!' };
       };
 
       try {
@@ -848,11 +1090,16 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       myEmail,
       myUid,
       isMe,
+      isFriendWith,
+      getFriendshipState,
       resolveTargetDetails,
       getPublicProfile,
       refreshSocialInbox,
       loadInboxFromServer,
-      loadInboxFromSupabaseTables
+      loadInboxFromSupabaseTables,
+      updateSocialOutbox,
+      rebuildFromOutbox,
+      pingSocialBroadcast
     ]
   );
 
@@ -903,15 +1150,47 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           serverSocialAvailableRef.current = false;
         }
 
-        const { error: updErr } = await supabase
-          .from('friend_requests')
-          .update({ status: accept ? 'accepted' : 'declined', updated_at: new Date().toISOString() })
-          .eq('id', requestId);
-        if (!updErr) {
-          await loadInboxFromSupabaseTables();
-          return { ok: true, message: accept ? 'Friend request accepted!' : 'Friend request declined.' };
+        if (tablesSocialAvailableRef.current !== false && !requestId.startsWith('fr-')) {
+          const { error: updErr } = await supabase
+            .from('friend_requests')
+            .update({ status: accept ? 'accepted' : 'declined', updated_at: new Date().toISOString() })
+            .eq('id', requestId);
+          if (!updErr) {
+            tablesSocialAvailableRef.current = true;
+            await loadInboxFromSupabaseTables();
+            return { ok: true, message: accept ? 'Friend request accepted!' : 'Friend request declined.' };
+          }
+          if (isMissingSupabaseSocialError(updErr)) {
+            tablesSocialAvailableRef.current = false;
+          } else {
+            return { ok: false, message: updErr.message || 'Failed to respond to request.' };
+          }
         }
-        return { ok: false, message: isMissingSupabaseSocialError(updErr) ? SQL_SETUP_NOTICE : updErr.message };
+
+        const reqObj = friendRequests.find((r) => r.id === requestId);
+        let nextOutboxSnapshot: SocialOutboxState = {};
+        await updateSocialOutbox((prev) => {
+          const rest = (prev.friendResponses || []).filter((rp) => rp.requestId !== requestId);
+          nextOutboxSnapshot = {
+            ...prev,
+            email: myEmail,
+            friendResponses: [
+              {
+                requestId,
+                fromId: reqObj?.senderId,
+                fromEmail: reqObj?.senderEmail,
+                status: accept ? ('accepted' as const) : ('declined' as const),
+                updatedAt: new Date().toISOString()
+              },
+              ...rest
+            ].slice(0, 60)
+          };
+          return nextOutboxSnapshot;
+        });
+
+        rebuildFromOutbox(undefined, nextOutboxSnapshot);
+        pingSocialBroadcast();
+        return { ok: true, message: accept ? 'Friend request accepted!' : 'Friend request declined.' };
       };
 
       try {
@@ -936,7 +1215,18 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, message: e?.message || 'Failed to respond to request.' };
       }
     },
-    [user, myEmail, myUid, refreshSocialInbox, loadInboxFromServer, loadInboxFromSupabaseTables]
+    [
+      user,
+      myEmail,
+      myUid,
+      friendRequests,
+      refreshSocialInbox,
+      loadInboxFromServer,
+      loadInboxFromSupabaseTables,
+      updateSocialOutbox,
+      rebuildFromOutbox,
+      pingSocialBroadcast
+    ]
   );
 
   const proposeCardTrade = useCallback(
@@ -1038,35 +1328,81 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           serverSocialAvailableRef.current = false;
         }
 
-        let uid = myUid;
-        if (!uid) {
-          const { data: authData } = await supabase.auth.getUser();
-          uid = (authData?.user?.id || '').toLowerCase();
-        }
-        const receiverUid = resolved.uid || (isUuidLike(cleanRec) ? cleanRec : '');
-        if (uid && receiverUid && receiverUid !== uid) {
-          const { error: insertErr } = await supabase.from('card_trades').insert({
-            sender_id: uid,
-            sender_email: myEmail,
-            sender_nickname: user.nickname,
-            sender_avatar_id: user.equippedCharacterId || '',
-            receiver_id: receiverUid,
-            receiver_email: resolved.email || targetProfile?.email || receiverUid,
-            receiver_nickname: targetProfile?.nickname || resolved.nickname,
-            receiver_avatar_id: targetProfile?.equippedCharacterId || resolved.avatarId,
-            offered_card_id: offeredCardId,
-            requested_card_id: requestedCardId,
-            status: 'pending'
-          });
-          if (!insertErr) {
-            await loadInboxFromSupabaseTables();
-            return { ok: true, message: 'Trade offer sent! Waiting for your friend to accept.' };
+        if (tablesSocialAvailableRef.current !== false) {
+          let uid = myUid;
+          if (!uid) {
+            const { data: authData } = await supabase.auth.getUser();
+            uid = (authData?.user?.id || '').toLowerCase();
           }
-          if (!isMissingSupabaseSocialError(insertErr)) {
-            return { ok: false, message: insertErr.message || 'Could not propose trade.' };
+          const receiverUid = resolved.uid || (isUuidLike(cleanRec) ? cleanRec : '');
+          if (uid && receiverUid && receiverUid !== uid) {
+            const { error: insertErr } = await supabase.from('card_trades').insert({
+              sender_id: uid,
+              sender_email: myEmail,
+              sender_nickname: user.nickname,
+              sender_avatar_id: user.equippedCharacterId || '',
+              receiver_id: receiverUid,
+              receiver_email: resolved.email || targetProfile?.email || receiverUid,
+              receiver_nickname: targetProfile?.nickname || resolved.nickname,
+              receiver_avatar_id: targetProfile?.equippedCharacterId || resolved.avatarId,
+              offered_card_id: offeredCardId,
+              requested_card_id: requestedCardId,
+              status: 'pending'
+            });
+            if (!insertErr) {
+              tablesSocialAvailableRef.current = true;
+              await loadInboxFromSupabaseTables();
+              return { ok: true, message: 'Trade offer sent! Waiting for your friend to accept.' };
+            }
+            if (isMissingSupabaseSocialError(insertErr)) {
+              tablesSocialAvailableRef.current = false;
+            } else {
+              return { ok: false, message: insertErr.message || 'Could not propose trade.' };
+            }
           }
         }
-        return { ok: false, message: SQL_SETUP_NOTICE };
+
+        // Zero-SQL Supabase Profile Outbox fallback
+        if (!isFriendWith(cleanRec)) {
+          return { ok: false, message: 'You must be friends before proposing a player trade.' };
+        }
+        const dup = cardTrades.some(
+          (tr) =>
+            tr.status === 'pending' &&
+            isMe(tr.senderEmail, tr.senderId) &&
+            matchesIdentifier(tr.receiverEmail, tr.receiverId, cleanRec) &&
+            tr.offeredCardId === offeredCardId &&
+            tr.requestedCardId === requestedCardId
+        );
+        if (dup) {
+          return { ok: false, message: 'This exact trade offer is already pending.' };
+        }
+
+        const newTradeItem = {
+          id: `tr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          toId: resolved.uid || (isUuidLike(cleanRec) ? cleanRec : undefined),
+          toEmail: resolved.email || targetProfile?.email || undefined,
+          toNickname: targetProfile?.nickname || resolved.nickname,
+          toAvatarId: targetProfile?.equippedCharacterId || resolved.avatarId,
+          offeredCardId,
+          requestedCardId,
+          status: 'pending' as const,
+          createdAt: new Date().toISOString()
+        };
+
+        let nextOutboxSnapshot: SocialOutboxState = {};
+        await updateSocialOutbox((prev) => {
+          nextOutboxSnapshot = {
+            ...prev,
+            email: myEmail,
+            cardTrades: [newTradeItem, ...(prev.cardTrades || [])].slice(0, 40)
+          };
+          return nextOutboxSnapshot;
+        });
+
+        rebuildFromOutbox(undefined, nextOutboxSnapshot);
+        pingSocialBroadcast();
+        return { ok: true, message: 'Trade offer sent! Waiting for your friend to accept.' };
       };
 
       try {
@@ -1096,12 +1432,18 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       user,
       myEmail,
       myUid,
+      cardTrades,
+      isMe,
+      matchesIdentifier,
       isFriendWith,
       resolveTargetDetails,
       getPublicProfile,
       refreshSocialInbox,
       loadInboxFromServer,
-      loadInboxFromSupabaseTables
+      loadInboxFromSupabaseTables,
+      updateSocialOutbox,
+      rebuildFromOutbox,
+      pingSocialBroadcast
     ]
   );
 
@@ -1245,22 +1587,73 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           serverSocialAvailableRef.current = false;
         }
 
-        const { error: updErr } = await supabase
-          .from('card_trades')
-          .update({ status: accept ? 'accepted' : 'declined', updated_at: new Date().toISOString() })
-          .eq('id', tradeId);
-        if (!updErr) {
-          if (accept) {
-            applyCardTradeSettlement(trade.requestedCardId, trade.offeredCardId);
-            syncedAcceptedTradeIdsRef.current.add(tradeId);
+        if (tablesSocialAvailableRef.current !== false && !tradeId.startsWith('tr-')) {
+          const { error: updErr } = await supabase
+            .from('card_trades')
+            .update({ status: accept ? 'accepted' : 'declined', updated_at: new Date().toISOString() })
+            .eq('id', tradeId);
+          if (!updErr) {
+            tablesSocialAvailableRef.current = true;
+            if (accept) {
+              applyCardTradeSettlement(trade.requestedCardId, trade.offeredCardId);
+              syncedAcceptedTradeIdsRef.current.add(tradeId);
+            }
+            await loadInboxFromSupabaseTables();
+            return {
+              ok: true,
+              message: accept ? 'Trade completed! Players swapped between both accounts.' : 'Trade declined.'
+            };
           }
-          await loadInboxFromSupabaseTables();
-          return {
-            ok: true,
-            message: accept ? 'Trade completed! Players swapped between both accounts.' : 'Trade declined.'
-          };
+          if (isMissingSupabaseSocialError(updErr)) {
+            tablesSocialAvailableRef.current = false;
+          } else {
+            return { ok: false, message: updErr.message || 'Trade could not be completed.' };
+          }
         }
-        return { ok: false, message: isMissingSupabaseSocialError(updErr) ? SQL_SETUP_NOTICE : updErr.message };
+
+        // Zero-SQL Supabase Profile Outbox fallback
+        let nextOutboxSnapshot: SocialOutboxState = {};
+        const buildRespOutbox = (prev: SocialOutboxState): SocialOutboxState => {
+          const rest = (prev.tradeResponses || []).filter((rp) => rp.tradeId !== tradeId);
+          nextOutboxSnapshot = {
+            ...prev,
+            email: myEmail,
+            tradeResponses: [
+              {
+                tradeId,
+                fromId: trade.senderId,
+                fromEmail: trade.senderEmail,
+                offeredCardId: trade.offeredCardId,
+                requestedCardId: trade.requestedCardId,
+                status: accept ? ('accepted' as const) : ('declined' as const),
+                updatedAt: new Date().toISOString()
+              },
+              ...rest
+            ].slice(0, 60)
+          };
+          return nextOutboxSnapshot;
+        };
+
+        if (accept) {
+          const applied = applyCardTradeSettlement(
+            trade.requestedCardId,
+            trade.offeredCardId,
+            buildRespOutbox
+          );
+          if (!applied) {
+            return { ok: false, message: 'You no longer own the requested player card.' };
+          }
+          syncedAcceptedTradeIdsRef.current.add(tradeId);
+        } else {
+          await updateSocialOutbox(buildRespOutbox);
+        }
+
+        rebuildFromOutbox(undefined, nextOutboxSnapshot);
+        pingSocialBroadcast();
+        return {
+          ok: true,
+          message: accept ? 'Trade completed! Players swapped between both accounts.' : 'Trade declined.'
+        };
       };
 
       try {
@@ -1301,7 +1694,10 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       reloadProfile,
       refreshSocialInbox,
       loadInboxFromServer,
-      loadInboxFromSupabaseTables
+      loadInboxFromSupabaseTables,
+      updateSocialOutbox,
+      rebuildFromOutbox,
+      pingSocialBroadcast
     ]
   );
 
@@ -1339,15 +1735,38 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           serverSocialAvailableRef.current = false;
         }
 
-        const { error: updErr } = await supabase
-          .from('card_trades')
-          .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-          .eq('id', tradeId);
-        if (!updErr) {
-          await loadInboxFromSupabaseTables();
-          return { ok: true, message: 'Trade offer cancelled.' };
+        if (tablesSocialAvailableRef.current !== false && !tradeId.startsWith('tr-')) {
+          const { error: updErr } = await supabase
+            .from('card_trades')
+            .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+            .eq('id', tradeId);
+          if (!updErr) {
+            tablesSocialAvailableRef.current = true;
+            await loadInboxFromSupabaseTables();
+            return { ok: true, message: 'Trade offer cancelled.' };
+          }
+          if (isMissingSupabaseSocialError(updErr)) {
+            tablesSocialAvailableRef.current = false;
+          } else {
+            return { ok: false, message: updErr.message || 'Could not cancel trade.' };
+          }
         }
-        return { ok: false, message: isMissingSupabaseSocialError(updErr) ? SQL_SETUP_NOTICE : updErr.message };
+
+        let nextOutboxSnapshot: SocialOutboxState = {};
+        await updateSocialOutbox((prev) => {
+          nextOutboxSnapshot = {
+            ...prev,
+            email: myEmail,
+            cardTrades: (prev.cardTrades || []).map((tr) =>
+              tr.id === tradeId ? { ...tr, status: 'cancelled' as const, updatedAt: new Date().toISOString() } : tr
+            )
+          };
+          return nextOutboxSnapshot;
+        });
+
+        rebuildFromOutbox(undefined, nextOutboxSnapshot);
+        pingSocialBroadcast();
+        return { ok: true, message: 'Trade offer cancelled.' };
       };
 
       try {
@@ -1369,7 +1788,17 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, message: e?.message || 'Could not cancel trade.' };
       }
     },
-    [user, myEmail, myUid, refreshSocialInbox, loadInboxFromServer, loadInboxFromSupabaseTables]
+    [
+      user,
+      myEmail,
+      myUid,
+      refreshSocialInbox,
+      loadInboxFromServer,
+      loadInboxFromSupabaseTables,
+      updateSocialOutbox,
+      rebuildFromOutbox,
+      pingSocialBroadcast
+    ]
   );
 
   const value = useMemo<SocialContextType>(

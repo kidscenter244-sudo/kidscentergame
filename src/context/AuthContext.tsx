@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { UserAccount, QuizSessionSummary, StudentRosterRecord, UserSquad, FormationId } from '../types';
+import { UserAccount, QuizSessionSummary, StudentRosterRecord, UserSquad, FormationId, SocialOutboxState } from '../types';
 import { CHARACTERS } from '../data/characters';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
@@ -19,7 +19,12 @@ interface AuthContextType {
   sellCharacter: (characterId: string) => { sold: boolean; coinsReceived: number; remainingCount: number };
   grantCharacterCopy: (characterId: string) => void;
   consumeCharacterCopy: (characterId: string) => boolean;
-  applyCardTradeSettlement: (removeCardId: string, addCardId: string) => boolean;
+  applyCardTradeSettlement: (
+    removeCardId: string,
+    addCardId: string,
+    outboxUpdater?: (prev: SocialOutboxState) => SocialOutboxState
+  ) => boolean;
+  updateSocialOutbox: (updater: (prev: SocialOutboxState) => SocialOutboxState) => Promise<void>;
   recordDuelResult: (outcome: 'win' | 'loss' | 'draw') => void;
   equipCharacter: (characterId: string) => void;
   updateSquad: (nextSquad: UserSquad) => void;
@@ -31,7 +36,7 @@ interface AuthContextType {
   closeAuthModal: () => void;
   isAuthModalOpen: boolean;
   studentRoster: StudentRosterRecord[];
-  refreshStudentRoster: () => Promise<void>;
+  refreshStudentRoster: () => Promise<StudentRosterRecord[]>;
   awardStudentCoins: (studentId: string, amount: number) => Promise<void>;
 }
 
@@ -323,6 +328,8 @@ const mapProfile = (row: any, email: string): UserAccount => {
 
 const mapRosterRow = (row: any): StudentRosterRecord => {
   const stats = row.stats || {};
+  const socialOutbox: SocialOutboxState | undefined =
+    stats.socialOutbox && typeof stats.socialOutbox === 'object' ? stats.socialOutbox : undefined;
   const totalSolved = Number(row.total_solved ?? stats.totalSolved ?? 0);
   const totalCorrect = Number(row.total_correct ?? stats.totalCorrect ?? 0);
   const lastActiveDate = row.last_active_date
@@ -338,7 +345,7 @@ const mapRosterRow = (row: any): StudentRosterRecord => {
   return {
     id: String(row.id),
     name: row.nickname || 'Math Champion',
-    email: row.email || '',
+    email: row.email || socialOutbox?.email || '',
     grade: 'Active Player',
     coins: Number(row.coins ?? 0),
     totalSolved,
@@ -357,6 +364,7 @@ const mapRosterRow = (row: any): StudentRosterRecord => {
     squad: normalizeSquad(row.squad || stats.squad, counts),
     duelWins: Number(row.duel_wins ?? stats.duelWins ?? 0),
     duelLosses: Number(row.duel_losses ?? stats.duelLosses ?? 0),
+    socialOutbox,
     lastActive: row.updated_at || 'Recently active'
   };
 };
@@ -441,14 +449,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return Math.max(0, Math.min(max, n));
   };
 
-  const refreshStudentRoster = useCallback(async () => {
+  const refreshStudentRoster = useCallback(async (): Promise<StudentRosterRecord[]> => {
     if (teacherPasscodeRef.current) {
       await loadTeacherRoster(teacherPasscodeRef.current);
-      return;
+      return [];
     }
     if (!isSupabaseConfigured) {
-      setStudentRoster(buildLocalRoster());
-      return;
+      const localRows = buildLocalRoster();
+      setStudentRoster(localRows);
+      return localRows;
     }
     const { data, error } = await supabase.rpc('get_public_leaderboard');
     if (error) {
@@ -461,16 +470,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .order('coins', { ascending: false })
           .limit(50);
         if (Array.isArray(selfRows) && selfRows.length > 0) {
-          setStudentRoster(selfRows.map(mapRosterRow));
-          return;
+          const mapped = selfRows.map(mapRosterRow);
+          setStudentRoster(mapped);
+          return mapped;
         }
       } catch {
         // ignore fallback query errors
       }
-      setStudentRoster((prev) => (prev.length > 0 ? prev : buildLocalRoster()));
-      return;
+      const fallback = buildLocalRoster();
+      setStudentRoster((prev) => (prev.length > 0 ? prev : fallback));
+      return [];
     }
-    setStudentRoster((data || []).map(mapRosterRow));
+    const mapped = (data || []).map(mapRosterRow);
+    setStudentRoster(mapped);
+    return mapped;
   }, [loadTeacherRoster]);
 
   const persistProfile = async (authId: string, profile: UserAccount) => {
@@ -589,6 +602,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       for (const [cid, cnt] of Object.entries(cachedProfile.characterCounts || {})) {
         mergedCounts[cid] = Math.max(mergedCounts[cid] || 0, Number(cnt) || 0);
       }
+      const cloudOutbox = cloudProfile.stats?.socialOutbox || {};
+      const cachedOutbox = cachedProfile.stats?.socialOutbox || {};
+      const mergedOutbox: SocialOutboxState = {
+        email: (cloudOutbox.email || cachedOutbox.email || email).toLowerCase(),
+        friendRequests:
+          (cloudOutbox.friendRequests?.length || 0) >= (cachedOutbox.friendRequests?.length || 0)
+            ? cloudOutbox.friendRequests || []
+            : cachedOutbox.friendRequests || [],
+        friendResponses:
+          (cloudOutbox.friendResponses?.length || 0) >= (cachedOutbox.friendResponses?.length || 0)
+            ? cloudOutbox.friendResponses || []
+            : cachedOutbox.friendResponses || [],
+        cardTrades:
+          (cloudOutbox.cardTrades?.length || 0) >= (cachedOutbox.cardTrades?.length || 0)
+            ? cloudOutbox.cardTrades || []
+            : cachedOutbox.cardTrades || [],
+        tradeResponses:
+          (cloudOutbox.tradeResponses?.length || 0) >= (cachedOutbox.tradeResponses?.length || 0)
+            ? cloudOutbox.tradeResponses || []
+            : cachedOutbox.tradeResponses || []
+      };
       const mergedStats = {
         totalSolved: Math.max(cloudProfile.stats.totalSolved || 0, cachedProfile.stats?.totalSolved || 0),
         totalCorrect: Math.max(cloudProfile.stats.totalCorrect || 0, cachedProfile.stats?.totalCorrect || 0),
@@ -598,7 +632,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         lastActiveDate: cloudProfile.stats.lastActiveDate || cachedProfile.stats?.lastActiveDate,
         duelWins: Math.max(cloudProfile.stats.duelWins || 0, cachedProfile.stats?.duelWins || 0),
         duelLosses: Math.max(cloudProfile.stats.duelLosses || 0, cachedProfile.stats?.duelLosses || 0),
-        characterCounts: mergedCounts
+        characterCounts: mergedCounts,
+        socialOutbox: mergedOutbox
       };
       const mergedHistory = [...(cachedProfile.history || []), ...(cloudProfile.history || [])]
         .filter((item, index, all) => all.findIndex(other => other.id === item.id) === index)
@@ -617,6 +652,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         stats: mergedStats,
         history: mergedHistory
       });
+    } else if (!profile.stats.socialOutbox?.email) {
+      profile = {
+        ...profile,
+        stats: {
+          ...profile.stats,
+          socialOutbox: {
+            ...(profile.stats.socialOutbox || {}),
+            email: email.toLowerCase()
+          }
+        }
+      };
     }
 
     // Touch daily login streak (via RPC if available, plus local calculation)
@@ -1186,35 +1232,71 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return true;
   }, [saveUser]);
 
-  const applyCardTradeSettlement = useCallback((removeCardId: string, addCardId: string) => {
-    const current = userRef.current;
-    if (!current || current.role !== 'student' || !removeCardId || !addCardId) return false;
-    const counts = buildCharacterCounts(current.unlockedCharacters, current.characterCounts, current.stats?.characterCounts);
-    const existing = counts[removeCardId] || 0;
-    if (existing < 1) return false;
-    const nextCounts = { ...counts };
-    if (existing - 1 <= 0) {
-      delete nextCounts[removeCardId];
-    } else {
-      nextCounts[removeCardId] = existing - 1;
-    }
-    nextCounts[addCardId] = (nextCounts[addCardId] || 0) + 1;
-    const nextUnlocked = Object.keys(nextCounts);
-    const nextEquipped =
-      current.equippedCharacterId === removeCardId && !nextCounts[removeCardId]
-        ? nextUnlocked[0] || ''
-        : current.equippedCharacterId || addCardId;
-    const nextSquad = normalizeSquad(current.squad, nextCounts);
-    saveUser({
-      ...current,
-      unlockedCharacters: nextUnlocked,
-      characterCounts: nextCounts,
-      equippedCharacterId: nextEquipped,
-      squad: nextSquad,
-      stats: { ...current.stats, characterCounts: nextCounts }
-    });
-    return true;
-  }, [saveUser]);
+  const applyCardTradeSettlement = useCallback(
+    (
+      removeCardId: string,
+      addCardId: string,
+      outboxUpdater?: (prev: SocialOutboxState) => SocialOutboxState
+    ) => {
+      const current = userRef.current;
+      if (!current || current.role !== 'student' || !removeCardId || !addCardId) return false;
+      const counts = buildCharacterCounts(current.unlockedCharacters, current.characterCounts, current.stats?.characterCounts);
+      const existing = counts[removeCardId] || 0;
+      if (existing < 1) return false;
+      const nextCounts = { ...counts };
+      if (existing - 1 <= 0) {
+        delete nextCounts[removeCardId];
+      } else {
+        nextCounts[removeCardId] = existing - 1;
+      }
+      nextCounts[addCardId] = (nextCounts[addCardId] || 0) + 1;
+      const nextUnlocked = Object.keys(nextCounts);
+      const nextEquipped =
+        current.equippedCharacterId === removeCardId && !nextCounts[removeCardId]
+          ? nextUnlocked[0] || ''
+          : current.equippedCharacterId || addCardId;
+      const nextSquad = normalizeSquad(current.squad, nextCounts);
+      const prevOutbox: SocialOutboxState = {
+        ...(current.stats.socialOutbox || {}),
+        email: current.email.toLowerCase()
+      };
+      const nextOutbox = outboxUpdater ? outboxUpdater(prevOutbox) : prevOutbox;
+      saveUser({
+        ...current,
+        unlockedCharacters: nextUnlocked,
+        characterCounts: nextCounts,
+        equippedCharacterId: nextEquipped,
+        squad: nextSquad,
+        stats: { ...current.stats, characterCounts: nextCounts, socialOutbox: nextOutbox }
+      });
+      return true;
+    },
+    [saveUser]
+  );
+
+  const updateSocialOutbox = useCallback(
+    async (updater: (prev: SocialOutboxState) => SocialOutboxState) => {
+      const current = userRef.current;
+      if (!current || current.role !== 'student') return;
+      const prevOutbox: SocialOutboxState = {
+        ...(current.stats?.socialOutbox || {}),
+        email: current.email.toLowerCase()
+      };
+      const nextOutbox = updater(prevOutbox);
+      saveUser({
+        ...current,
+        stats: {
+          ...current.stats,
+          socialOutbox: {
+            ...nextOutbox,
+            email: current.email.toLowerCase()
+          }
+        }
+      });
+      await pendingSave.current;
+    },
+    [saveUser]
+  );
 
   const recordDuelResult = useCallback((outcome: 'win' | 'loss' | 'draw') => {
     const current = userRef.current;
@@ -1366,6 +1448,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     grantCharacterCopy,
     consumeCharacterCopy,
     applyCardTradeSettlement,
+    updateSocialOutbox,
     recordDuelResult,
     equipCharacter,
     updateSquad,
@@ -1394,6 +1477,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     grantCharacterCopy,
     consumeCharacterCopy,
     applyCardTradeSettlement,
+    updateSocialOutbox,
     recordDuelResult,
     equipCharacter,
     updateSquad,

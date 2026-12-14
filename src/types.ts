@@ -95,6 +95,55 @@ export interface QuizSessionSummary {
   problems: MathProblem[];
 }
 
+export interface SocialOutboxFriendRequest {
+  id: string;
+  toId?: string;
+  toEmail?: string;
+  toNickname?: string;
+  toAvatarId?: string;
+  status?: 'pending' | 'cancelled';
+  createdAt: string;
+}
+
+export interface SocialOutboxFriendResponse {
+  requestId: string;
+  fromId?: string;
+  fromEmail?: string;
+  status: 'accepted' | 'declined';
+  updatedAt: string;
+}
+
+export interface SocialOutboxCardTrade {
+  id: string;
+  toId?: string;
+  toEmail?: string;
+  toNickname?: string;
+  toAvatarId?: string;
+  offeredCardId: string;
+  requestedCardId: string;
+  status?: 'pending' | 'cancelled';
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface SocialOutboxTradeResponse {
+  tradeId: string;
+  fromId?: string;
+  fromEmail?: string;
+  offeredCardId: string;
+  requestedCardId: string;
+  status: 'accepted' | 'declined';
+  updatedAt: string;
+}
+
+export interface SocialOutboxState {
+  email?: string;
+  friendRequests?: SocialOutboxFriendRequest[];
+  friendResponses?: SocialOutboxFriendResponse[];
+  cardTrades?: SocialOutboxCardTrade[];
+  tradeResponses?: SocialOutboxTradeResponse[];
+}
+
 export interface UserStats {
   totalSolved: number;
   totalCorrect: number;
@@ -105,6 +154,7 @@ export interface UserStats {
   duelWins?: number;
   duelLosses?: number;
   characterCounts?: Record<string, number>;
+  socialOutbox?: SocialOutboxState;
 }
 
 export type FormationId = '4-3-3' | '4-4-2' | '3-5-2' | '4-2-3-1';
@@ -147,6 +197,7 @@ export interface StudentRosterRecord {
   squad?: UserSquad;
   duelWins?: number;
   duelLosses?: number;
+  socialOutbox?: SocialOutboxState;
   lastActive: string;
 }
 
