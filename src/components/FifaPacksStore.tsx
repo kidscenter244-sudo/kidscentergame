@@ -20,9 +20,25 @@ interface PackTierConfig {
   borderAccent: string;
   badgeColor: string;
   emoji: string;
+  isManagerPack?: boolean;
 }
 
 const PACK_TIERS: PackTierConfig[] = [
+  {
+    id: 'managers-elite',
+    nameEn: 'Head Coaches & Managers Pack',
+    nameAr: 'باكة المدربين الأسطورية',
+    subtitleEn: 'ONLY the 5 Top Football Managers! Equip one in the Manager slot of your 11-Player Squad!',
+    subtitleAr: 'الـ 5 مدربين فقط (من الأغلى للأرخص)! ضع مدربك في خانة المدرب بتشكيلة الـ 11 لاعب!',
+    price: 10500,
+    minPrice: 7500,
+    maxPrice: 18000,
+    gradient: 'from-emerald-800 via-teal-900 to-neutral-950',
+    borderAccent: 'border-emerald-400',
+    badgeColor: 'bg-emerald-400 text-neutral-950',
+    emoji: '👔',
+    isManagerPack: true
+  },
   {
     id: 'bronze-starter',
     nameEn: 'Bronze Starter Pack',
@@ -96,7 +112,10 @@ const PACK_TIERS: PackTierConfig[] = [
 ];
 
 function getPackPoolWithWeights(pack: PackTierConfig): { char: CharacterItem; weight: number; chancePct: number }[] {
-  const pool = CHARACTERS.filter((c) => c.price >= pack.minPrice && c.price <= pack.maxPrice);
+  const pool = CHARACTERS.filter((c) => {
+    if (pack.isManagerPack) return c.category === 'manager';
+    return c.category !== 'manager' && c.price >= pack.minPrice && c.price <= pack.maxPrice;
+  });
   const span = Math.max(1, pack.maxPrice - pack.minPrice);
   const raw = pool.map((char) => {
     // Lower-priced players in the pack are more common; top-end jackpots are rarer
@@ -246,16 +265,19 @@ export const FifaPacksStore: React.FC = () => {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <span className={`inline-block px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase ${pack.badgeColor}`}>
-                      {pack.emoji} {t(`${pool.length} Stars Inside`, `${pool.length} نجم بالداخل`)}
+                      {pack.emoji}{' '}
+                      {pack.isManagerPack
+                        ? t(`${pool.length} Managers Inside`, `${pool.length} مدربين بالداخل`)
+                        : t(`${pool.length} Stars Inside`, `${pool.length} نجم بالداخل`)}
                     </span>
                     <h2 className="text-xl font-black mt-1.5 leading-tight">
                       {lang === 'ar' ? pack.nameAr : pack.nameEn}
                     </h2>
                   </div>
                   <div className="bg-black/40 border border-white/20 rounded-xl px-2.5 py-1 text-right font-mono shrink-0" dir="ltr">
-                    <span className="text-[9px] text-neutral-300 block uppercase">{t('Value Range', 'قيمة اللاعبين')}</span>
+                    <span className="text-[9px] text-neutral-300 block uppercase">{t('Value Range', 'القيمة')}</span>
                     <span className="text-xs font-black text-amber-300">
-                      {(pack.minPrice / 1000).toFixed(0)}K – {(pack.maxPrice / 1000).toFixed(0)}K
+                      {(pack.minPrice / 1000).toFixed(1).replace('.0', '')}K – {(pack.maxPrice / 1000).toFixed(0)}K
                     </span>
                   </div>
                 </div>
@@ -267,7 +289,9 @@ export const FifaPacksStore: React.FC = () => {
                 {/* Top Featured Stars Inside Preview */}
                 <div className="bg-black/30 border border-white/15 rounded-2xl p-2.5">
                   <span className="text-[10px] font-black uppercase text-amber-300 block mb-2">
-                    {t('Top Featured Stars Inside:', 'أقوى النجوم داخل الباكة:')}
+                    {pack.isManagerPack
+                      ? t('Managers Inside (High → Low):', 'المدربون بالداخل (من الأغلى للأرخص):')
+                      : t('Top Featured Stars Inside:', 'أقوى النجوم داخل الباكة:')}
                   </span>
                   <div className="grid grid-cols-4 gap-2">
                     {previewStars.map(({ char }) => (

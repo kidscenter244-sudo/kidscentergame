@@ -1510,6 +1510,97 @@ const RAW_CHARACTERS: (CharacterItem & { robloxConfig?: any })[] = [
     jerseyNumber: '12',
     description: 'Champions League winner with graceful tackles, explosive turns, and infinite versatility.',
     stats: { speed: 94, power: 93, focus: 96 }
+  },
+
+  // === 5 PURCHASABLE MANAGERS (Ordered Expensive -> Cheap, Medium Prices) ===
+  {
+    id: 'manager-guardiola',
+    name: 'Pep Guardiola',
+    title: 'Tiki-Taka Mastermind • Head Coach',
+    category: 'manager',
+    tier: 'Legendary',
+    price: 18000,
+    primaryColor: '#0ea5e9',
+    secondaryColor: '#0f172a',
+    accentColor: '#fbbf24',
+    skinColor: '#f3d2b3',
+    hairColor: '#334155',
+    jerseyNumber: 'MGR',
+    hasAura: true,
+    auraColor: '#38bdf8',
+    description: 'Tactical genius who elevates your 11-player squad chemistry and positional precision!',
+    stats: { speed: 88, power: 92, focus: 99 },
+    photoUrl: '/images/managers/manager-guardiola.jpg'
+  },
+  {
+    id: 'manager-ancelotti',
+    name: 'Carlo Ancelotti',
+    title: 'Champions League King • Head Coach',
+    category: 'manager',
+    tier: 'Legendary',
+    price: 15000,
+    primaryColor: '#1e3a8a',
+    secondaryColor: '#ffffff',
+    accentColor: '#fbbf24',
+    skinColor: '#f3d2b3',
+    hairColor: '#cbd5e1',
+    jerseyNumber: 'MGR',
+    hasAura: true,
+    auraColor: '#fbbf24',
+    description: 'The calmest legend on the touchline with unmatched European Cup pedigree!',
+    stats: { speed: 86, power: 91, focus: 98 },
+    photoUrl: '/images/managers/manager-ancelotti.jpg'
+  },
+  {
+    id: 'manager-klopp',
+    name: 'Jürgen Klopp',
+    title: 'Heavy Metal Gegenpress • Head Coach',
+    category: 'manager',
+    tier: 'Epic',
+    price: 12000,
+    primaryColor: '#dc2626',
+    secondaryColor: '#171717',
+    accentColor: '#fbbf24',
+    skinColor: '#f3d2b3',
+    hairColor: '#78350f',
+    jerseyNumber: 'MGR',
+    description: 'Electrifying motivator who pushes every player in your starting XI to max intensity!',
+    stats: { speed: 92, power: 94, focus: 94 },
+    photoUrl: '/images/managers/manager-klopp.jpg'
+  },
+  {
+    id: 'manager-mourinho',
+    name: 'José Mourinho',
+    title: 'The Special One • Head Coach',
+    category: 'manager',
+    tier: 'Epic',
+    price: 9500,
+    primaryColor: '#171717',
+    secondaryColor: '#334155',
+    accentColor: '#fbbf24',
+    skinColor: '#e5b887',
+    hairColor: '#94a3b8',
+    jerseyNumber: 'MGR',
+    description: 'Master of big-game mentality and impenetrable defensive organization.',
+    stats: { speed: 85, power: 93, focus: 96 },
+    photoUrl: '/images/managers/manager-mourinho.jpg'
+  },
+  {
+    id: 'manager-alonso',
+    name: 'Xabi Alonso',
+    title: 'Invincible Maestro • Head Coach',
+    category: 'manager',
+    tier: 'Pro',
+    price: 7500,
+    primaryColor: '#18181b',
+    secondaryColor: '#dc2626',
+    accentColor: '#fbbf24',
+    skinColor: '#f3d2b3',
+    hairColor: '#292524',
+    jerseyNumber: 'MGR',
+    description: 'Modern tactical strategist leading an unbeaten winning mentality on the pitch.',
+    stats: { speed: 89, power: 88, focus: 95 },
+    photoUrl: '/images/managers/manager-alonso.jpg'
   }
 ];
 
@@ -1519,6 +1610,13 @@ export const getPlayerPhotoUrl = (char?: { id: string; photoUrl?: string } | nul
 };
 
 const RAISED_PLAYER_PRICES: Record<string, number> = {
+  // Managers (medium prices, expensive to cheap)
+  'manager-guardiola': 18000,
+  'manager-ancelotti': 15000,
+  'manager-klopp': 12000,
+  'manager-mourinho': 9500,
+  'manager-alonso': 7500,
+
   // Tier 1: Rising & Defensive Stars (8,000 - 14,000)
   'saliba-2': 8000,
   'alisson-1': 8500,
@@ -1592,6 +1690,11 @@ export const CHARACTERS: (CharacterItem & { robloxConfig?: any })[] = RAW_CHARAC
     photoUrl: c.photoUrl || `/images/players/${c.id}.jpg`
   }))
   .sort((a, b) => a.price - b.price);
+
+export const PLAYERS = CHARACTERS.filter((c) => c.category !== 'manager');
+export const MANAGERS = CHARACTERS
+  .filter((c) => c.category === 'manager')
+  .sort((a, b) => b.price - a.price);
 
 export const STAGES: StageEnvironment[] = [
   {

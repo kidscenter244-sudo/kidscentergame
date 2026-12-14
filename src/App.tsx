@@ -6,6 +6,7 @@
 import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DuelProvider } from './context/DuelContext';
+import { SocialProvider } from './context/SocialContext';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { AuthGate } from './components/AuthGate';
 import { CinematicIntroSplash } from './components/CinematicIntroSplash';
@@ -21,6 +22,9 @@ import { StudentLeaderboard } from './components/StudentLeaderboard';
 import { DuelArena } from './components/DuelArena';
 import { DuelGlobalOverlays } from './components/DuelGlobalOverlays';
 import { FifaPacksStore } from './components/FifaPacksStore';
+import { SquadBuilderPage } from './components/SquadBuilderPage';
+import { FriendsInboxPage } from './components/FriendsInboxPage';
+import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { AnimatedMathBackground } from './components/AnimatedMathBackground';
 import { AuthModal } from './components/AuthModal';
 import {
@@ -59,6 +63,11 @@ function MainAppContent() {
   });
 
   const [activeTab, setActiveTab] = useState<AppNavTab>('training');
+  const [inspectedProfile, setInspectedProfile] = useState<{
+    identifier: string;
+    nickname?: string;
+    openTrade?: boolean;
+  } | null>(null);
 
   // Quiz state
   const [activeQuizProblems, setActiveQuizProblems] = useState<MathProblem[] | null>(null);
@@ -217,18 +226,47 @@ function MainAppContent() {
             )}
 
             {/* 3. Student Leaderboard (Hall of Fame) */}
-            {activeTab === 'leaderboard' && <StudentLeaderboard />}
+            {activeTab === 'leaderboard' && (
+              <StudentLeaderboard
+                onViewProfile={(identifier, nickname) =>
+                  setInspectedProfile({ identifier, nickname, openTrade: false })
+                }
+              />
+            )}
 
             {/* 4. Live 1v1 Duel Arena */}
-            {activeTab === 'duel' && <DuelArena />}
+            {activeTab === 'duel' && (
+              <DuelArena
+                onViewProfile={(email, nickname) =>
+                  setInspectedProfile({ identifier: email, nickname, openTrade: false })
+                }
+              />
+            )}
 
-            {/* 5. FIFA-Style Star Packs Store */}
+            {/* 5. 11-Player Squad & Manager Formation */}
+            {activeTab === 'squad' && (
+              <SquadBuilderPage
+                onGoToLocker={() => setActiveTab('locker')}
+                onGoToPacks={() => setActiveTab('packs')}
+              />
+            )}
+
+            {/* 6. FIFA-Style Star Packs Store */}
             {activeTab === 'packs' && <FifaPacksStore />}
 
-            {/* 6. 50 3D Roblox Heroes Locker */}
+            {/* 7. 50 3D Roblox Heroes & 5 Managers Locker */}
             {activeTab === 'locker' && <CharacterLockerStore />}
 
-            {/* 7. Personal Stats History */}
+            {/* 8. Friends & Trade Inbox */}
+            {activeTab === 'friends' && (
+              <FriendsInboxPage
+                onViewProfile={(identifier, nickname, openTrade) =>
+                  setInspectedProfile({ identifier, nickname, openTrade })
+                }
+              />
+            )}
+
+            {/* 9. Personal Stats History */}
             {activeTab === 'history' && <StatsHistoryView />}
           </>
         )}
@@ -246,6 +284,14 @@ function MainAppContent() {
       {/* Global Live 1v1 Challenge / Active Match / Settlement Overlays */}
       <DuelGlobalOverlays />
 
+      {/* Public Player Profile + Squad + Friend / Card Trade Modal */}
+      <PlayerProfileModal
+        identifier={inspectedProfile?.identifier || null}
+        fallbackNickname={inspectedProfile?.nickname}
+        initialOpenTrade={inspectedProfile?.openTrade}
+        onClose={() => setInspectedProfile(null)}
+      />
+
       {/* Profile & Device Sync Modal */}
       <AuthModal />
     </div>
@@ -256,9 +302,11 @@ export default function App() {
   return (
     <LanguageProvider>
       <AuthProvider>
-        <DuelProvider>
-          <MainAppContent />
-        </DuelProvider>
+        <SocialProvider>
+          <DuelProvider>
+            <MainAppContent />
+          </DuelProvider>
+        </SocialProvider>
       </AuthProvider>
     </LanguageProvider>
   );

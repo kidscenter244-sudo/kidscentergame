@@ -4,9 +4,13 @@ import { useDuel } from '../context/DuelContext';
 import { useLanguage } from '../context/LanguageContext';
 import { CHARACTERS, getPlayerPhotoUrl } from '../data/characters';
 import { sounds } from '../utils/audio';
-import { Crown, Search, Sparkles, Swords } from 'lucide-react';
+import { Crown, Search, Sparkles, Swords, User } from 'lucide-react';
 
-export const StudentLeaderboard: React.FC = () => {
+interface StudentLeaderboardProps {
+  onViewProfile?: (identifier: string, nickname?: string) => void;
+}
+
+export const StudentLeaderboard: React.FC<StudentLeaderboardProps> = ({ onViewProfile }) => {
   const { studentRoster, user } = useAuth();
   const { duelHistory } = useDuel();
   const { t, lang } = useLanguage();
@@ -205,7 +209,17 @@ export const StudentLeaderboard: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end pt-4">
           {/* Rank #2 Silver */}
           {top3[1] && (
-            <div className="order-2 md:order-1 bg-white border-3 border-neutral-900 rounded-3xl p-5 shadow-[0_8px_0_0_#171717] text-center relative overflow-hidden">
+            <div
+              onClick={() => {
+                if (onViewProfile) {
+                  sounds.playKeyClick();
+                  onViewProfile(top3[1].email || top3[1].id, top3[1].name);
+                }
+              }}
+              className={`order-2 md:order-1 bg-white border-3 border-neutral-900 rounded-3xl p-5 shadow-[0_8px_0_0_#171717] text-center relative overflow-hidden ${
+                onViewProfile ? 'cursor-pointer hover:-translate-y-1 transition-transform' : ''
+              }`}
+            >
               <div className="absolute top-3 left-3 bg-slate-200 border border-neutral-900 px-2 py-0.5 rounded-lg text-xs font-black text-neutral-800">
                 🥈 {t('Rank #2', 'المركز #2')}
               </div>
@@ -229,13 +243,29 @@ export const StudentLeaderboard: React.FC = () => {
                     / {CHARACTERS.length}
                   </span>
                 </div>
+                {onViewProfile && (
+                  <span className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 bg-sky-100 border border-neutral-900 rounded-lg text-[10px] font-black text-sky-900">
+                    <User className="w-3 h-3" />
+                    {t('View Squad & Add', 'البروفايل والتشكيلة')}
+                  </span>
+                )}
               </div>
             </div>
           )}
 
           {/* Rank #1 Champion Gold */}
           {top3[0] && (
-            <div className="order-1 md:order-2 bg-gradient-to-b from-amber-100 to-amber-50 border-4 border-neutral-900 rounded-3xl p-6 shadow-[0_12px_0_0_#171717] text-center relative overflow-hidden -translate-y-2">
+            <div
+              onClick={() => {
+                if (onViewProfile) {
+                  sounds.playKeyClick();
+                  onViewProfile(top3[0].email || top3[0].id, top3[0].name);
+                }
+              }}
+              className={`order-1 md:order-2 bg-gradient-to-b from-amber-100 to-amber-50 border-4 border-neutral-900 rounded-3xl p-6 shadow-[0_12px_0_0_#171717] text-center relative overflow-hidden -translate-y-2 ${
+                onViewProfile ? 'cursor-pointer hover:-translate-y-3 transition-transform' : ''
+              }`}
+            >
               <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-amber-400 border-2 border-neutral-900 px-3 py-1 rounded-xl text-xs font-black text-neutral-900 flex items-center gap-1 shadow-xs whitespace-nowrap">
                 <Crown className="w-3.5 h-3.5 fill-amber-500" />
                 <span>{t('CHAMPION #1', 'البطل #1')}</span>
@@ -260,13 +290,29 @@ export const StudentLeaderboard: React.FC = () => {
                     / {CHARACTERS.length} {t('Stars', 'نجم')}
                   </span>
                 </div>
+                {onViewProfile && (
+                  <span className="mt-1 inline-flex items-center gap-1 px-3 py-1 bg-neutral-900 text-amber-300 rounded-lg text-[10px] font-black">
+                    <User className="w-3 h-3" />
+                    {t('View Squad & Add', 'البروفايل والتشكيلة')}
+                  </span>
+                )}
               </div>
             </div>
           )}
 
           {/* Rank #3 Bronze */}
           {top3[2] && (
-            <div className="order-3 md:order-3 bg-white border-3 border-neutral-900 rounded-3xl p-5 shadow-[0_8px_0_0_#171717] text-center relative overflow-hidden">
+            <div
+              onClick={() => {
+                if (onViewProfile) {
+                  sounds.playKeyClick();
+                  onViewProfile(top3[2].email || top3[2].id, top3[2].name);
+                }
+              }}
+              className={`order-3 md:order-3 bg-white border-3 border-neutral-900 rounded-3xl p-5 shadow-[0_8px_0_0_#171717] text-center relative overflow-hidden ${
+                onViewProfile ? 'cursor-pointer hover:-translate-y-1 transition-transform' : ''
+              }`}
+            >
               <div className="absolute top-3 left-3 bg-amber-200 border border-neutral-900 px-2 py-0.5 rounded-lg text-xs font-black text-amber-900">
                 🥉 {t('Rank #3', 'المركز #3')}
               </div>
@@ -290,6 +336,12 @@ export const StudentLeaderboard: React.FC = () => {
                     / {CHARACTERS.length}
                   </span>
                 </div>
+                {onViewProfile && (
+                  <span className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 bg-sky-100 border border-neutral-900 rounded-lg text-[10px] font-black text-sky-900">
+                    <User className="w-3 h-3" />
+                    {t('View Squad & Add', 'البروفايل والتشكيلة')}
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -387,6 +439,7 @@ export const StudentLeaderboard: React.FC = () => {
                   <th className="py-3 px-3">{t('Solved', 'المسائل')}</th>
                   <th className="py-3 px-3">{t('Best Streak', 'أفضل سلسلة')}</th>
                   <th className="py-3 px-3 text-right">{t('Coins', 'العملات')}</th>
+                  {onViewProfile && <th className="py-3 px-3 text-center">{t('Profile', 'البروفايل')}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-200">
@@ -514,6 +567,22 @@ export const StudentLeaderboard: React.FC = () => {
                       <td className="py-3.5 px-3 text-right font-mono font-black text-amber-700 text-sm" dir="ltr">
                         🪙 {std.coins.toLocaleString()}
                       </td>
+
+                      {onViewProfile && (
+                        <td className="py-3.5 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playKeyClick();
+                              onViewProfile(std.email || std.id, std.name);
+                            }}
+                            className="px-2.5 py-1.5 bg-sky-100 hover:bg-sky-200 text-sky-950 border-2 border-neutral-900 rounded-xl font-black text-[11px] inline-flex items-center gap-1 cursor-pointer shadow-[0_2px_0_0_#171717] active:translate-y-0.5 whitespace-nowrap"
+                          >
+                            <User className="w-3 h-3" />
+                            <span>{t('Profile & XI', 'البروفايل')}</span>
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

@@ -5,9 +5,13 @@ import { useLanguage } from '../context/LanguageContext';
 import { CHARACTERS, getPlayerPhotoUrl } from '../data/characters';
 import { DuelExamConfig, DuelWagerType, OnlinePlayerPresence } from '../types';
 import { sounds } from '../utils/audio';
-import { Swords, Users, Trophy, Coins, Sparkles, Dices, Handshake, Zap, X, Clock, Shield } from 'lucide-react';
+import { Swords, Users, Trophy, Coins, Dices, Handshake, Zap, X, Clock, Shield, Hash, Layers, User } from 'lucide-react';
 
-export const DuelArena: React.FC = () => {
+interface DuelArenaProps {
+  onViewProfile?: (email: string, nickname?: string) => void;
+}
+
+export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
   const { user } = useAuth();
   const { connected, myClientId, onlinePlayers, duelHistory, sendInvite } = useDuel();
   const { t, lang } = useLanguage();
@@ -23,9 +27,29 @@ export const DuelArena: React.FC = () => {
   );
   const [selectionMode, setSelectionMode] = useState<'dual-pick' | 'mystery-wheel' | 'challenger-pick'>('dual-pick');
   const [examType, setExamType] = useState<'add-sub' | 'multiplication' | 'division' | 'mixed'>('multiplication');
-  const [digitsDifficulty, setDigitsDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium');
   const [questionCount, setQuestionCount] = useState<number>(10);
   const [timeLimitSeconds, setTimeLimitSeconds] = useState<number>(60);
+
+  // Arena-style exact digits & numbers controls
+  const [addSubNumbers, setAddSubNumbers] = useState<number>(3);
+  const [addSubDigits, setAddSubDigits] = useState<number>(2);
+  const [addSubFormulaMode, setAddSubFormulaMode] = useState<'simple' | 'friends-5' | 'friends-10'>('simple');
+  const [addSubDecimals, setAddSubDecimals] = useState<boolean>(false);
+  const [addSubDecimalPlaces, setAddSubDecimalPlaces] = useState<number>(1);
+
+  const [multDigits1, setMultDigits1] = useState<number>(2);
+  const [multDigits2, setMultDigits2] = useState<number>(1);
+  const [multDecimals, setMultDecimals] = useState<boolean>(false);
+  const [multDecimalPlaces, setMultDecimalPlaces] = useState<number>(1);
+
+  const [divDividendDigits, setDivDividendDigits] = useState<number>(3);
+  const [divDivisorDigits, setDivDivisorDigits] = useState<number>(1);
+  const [divDecimals, setDivDecimals] = useState<boolean>(false);
+  const [divDecimalPlaces, setDivDecimalPlaces] = useState<number>(1);
+
+  const [mixedIncludeAddSub, setMixedIncludeAddSub] = useState<boolean>(true);
+  const [mixedIncludeMult, setMixedIncludeMult] = useState<boolean>(true);
+  const [mixedIncludeDiv, setMixedIncludeDiv] = useState<boolean>(false);
 
   const otherOnlinePlayers = useMemo(
     () => onlinePlayers.filter((p) => p.clientId !== myClientId),
@@ -113,28 +137,42 @@ export const DuelArena: React.FC = () => {
     }
 
     if (examType === 'add-sub') {
-      const digits = digitsDifficulty === 'easy' ? 1 : digitsDifficulty === 'medium' ? 2 : 3;
-      const formulaMode = digitsDifficulty === 'easy' ? 'friends-5' : 'friends-10';
+      const safeNumbers = Math.max(2, Math.min(10, addSubNumbers || 3));
+      const safeDigits = Math.max(1, Math.min(5, addSubDigits || 2));
+      const formulaLabelEn =
+        addSubFormulaMode === 'friends-5'
+          ? 'Formulas of 5'
+          : addSubFormulaMode === 'friends-10'
+          ? 'Formulas of 10'
+          : 'Simple';
+      const formulaLabelAr =
+        addSubFormulaMode === 'friends-5'
+          ? 'أصدقاء 5'
+          : addSubFormulaMode === 'friends-10'
+          ? 'أصدقاء 10'
+          : 'مباشر';
       return {
         type: 'add-sub',
         questionCount: qCount,
         timeLimitSeconds: tSec,
         settings: {
-          numbersCount: digitsDifficulty === 'hard' ? 4 : 3,
-          digitsCount: digits,
+          numbersCount: safeNumbers,
+          digitsCount: safeDigits,
           questionCount: qCount,
           timeLimitSeconds: tSec,
-          formulaMode
+          formulaMode: addSubFormulaMode,
+          hasDecimals: addSubDecimals,
+          decimalPlaces: addSubDecimals ? addSubDecimalPlaces : 0
         },
-        labelEn: `Add & Subtract (${digits}-Digit ${digitsDifficulty}) • ${qCount} Qs / ${tSec}s`,
-        labelAr: `جمع وطرح (${digits} أرقام) • ${qCount} سؤال / ${tSec}ث`,
+        labelEn: `Add & Sub (${safeNumbers} Rows × ${safeDigits}D, ${formulaLabelEn}${addSubDecimals ? `, ${addSubDecimalPlaces} Dec` : ''}) • ${qCount} Qs / ${tSec}s`,
+        labelAr: `جمع وطرح (${safeNumbers} أرقام × ${safeDigits} خانات، ${formulaLabelAr}${addSubDecimals ? `، ${addSubDecimalPlaces} عشري` : ''}) • ${qCount} سؤال / ${tSec}ث`,
         selectionMode
       };
     }
 
     if (examType === 'multiplication') {
-      const d1 = digitsDifficulty === 'easy' ? 1 : digitsDifficulty === 'medium' ? 2 : 3;
-      const d2 = digitsDifficulty === 'hard' ? 2 : 1;
+      const d1 = Math.max(1, Math.min(5, multDigits1 || 2));
+      const d2 = Math.max(1, Math.min(5, multDigits2 || 1));
       return {
         type: 'multiplication',
         questionCount: qCount,
@@ -143,17 +181,19 @@ export const DuelArena: React.FC = () => {
           digits1: d1,
           digits2: d2,
           questionCount: qCount,
-          timeLimitSeconds: tSec
+          timeLimitSeconds: tSec,
+          hasDecimals: multDecimals,
+          decimalPlaces: multDecimals ? multDecimalPlaces : 0
         },
-        labelEn: `Multiplication (${d1}×${d2} Digits) • ${qCount} Qs / ${tSec}s`,
-        labelAr: `ضرب (${d1}×${d2} أرقام) • ${qCount} سؤال / ${tSec}ث`,
+        labelEn: `Multiplication (${d1}D × ${d2}D${multDecimals ? `, ${multDecimalPlaces} Dec` : ''}) • ${qCount} Qs / ${tSec}s`,
+        labelAr: `ضرب (${d1}×${d2} خانات${multDecimals ? `، ${multDecimalPlaces} عشري` : ''}) • ${qCount} سؤال / ${tSec}ث`,
         selectionMode
       };
     }
 
     if (examType === 'division') {
-      const div1 = digitsDifficulty === 'easy' ? 2 : digitsDifficulty === 'medium' ? 3 : 4;
-      const div2 = 1;
+      const div1 = Math.max(2, Math.min(6, divDividendDigits || 3));
+      const div2 = Math.max(1, Math.min(div1 - 1, divDivisorDigits || 1));
       return {
         type: 'division',
         questionCount: qCount,
@@ -162,36 +202,53 @@ export const DuelArena: React.FC = () => {
           dividendDigits: div1,
           divisorDigits: div2,
           questionCount: qCount,
-          timeLimitSeconds: tSec
+          timeLimitSeconds: tSec,
+          hasDecimals: divDecimals,
+          decimalPlaces: divDecimals ? divDecimalPlaces : 0
         },
-        labelEn: `Division (${div1}÷${div2} Digits) • ${qCount} Qs / ${tSec}s`,
-        labelAr: `قسمة (${div1}÷${div2} أرقام) • ${qCount} سؤال / ${tSec}ث`,
+        labelEn: `Division (${div1}D ÷ ${div2}D${divDecimals ? `, ${divDecimalPlaces} Dec` : ''}) • ${qCount} Qs / ${tSec}s`,
+        labelAr: `قسمة (${div1}÷${div2} خانات${divDecimals ? `، ${divDecimalPlaces} عشري` : ''}) • ${qCount} سؤال / ${tSec}ث`,
         selectionMode
       };
     }
 
-    const half = Math.max(1, Math.floor(qCount / 2));
+    const incAdd = mixedIncludeAddSub || (!mixedIncludeMult && !mixedIncludeDiv);
+    const incMult = mixedIncludeMult;
+    const incDiv = mixedIncludeDiv;
+    const enabledOps = [incAdd, incMult, incDiv].filter(Boolean).length;
+    const perOp = Math.max(1, Math.floor(qCount / enabledOps));
+    let rem = qCount - perOp * enabledOps;
+    const safeDiv1 = Math.max(2, Math.min(6, divDividendDigits || 3));
+    const safeDiv2 = Math.max(1, Math.min(safeDiv1 - 1, divDivisorDigits || 1));
+
     return {
       type: 'mixed',
       questionCount: qCount,
       timeLimitSeconds: tSec,
       settings: {
-        includeAddSub: true,
-        addSubCount: half,
-        addSubNumbers: 3,
-        addSubDigits: digitsDifficulty === 'easy' ? 1 : 2,
-        includeMultiplication: true,
-        multCount: qCount - half,
-        multDigits1: digitsDifficulty === 'hard' ? 3 : 2,
-        multDigits2: 1,
-        includeDivision: false,
-        divCount: 0,
-        divDividendDigits: 3,
-        divDivisorDigits: 1,
+        includeAddSub: incAdd,
+        addSubCount: incAdd ? perOp + (rem-- > 0 ? 1 : 0) : 0,
+        addSubNumbers: Math.max(2, Math.min(10, addSubNumbers || 3)),
+        addSubDigits: Math.max(1, Math.min(5, addSubDigits || 2)),
+        addSubFormulaMode,
+        addSubHasDecimals: addSubDecimals,
+        addSubDecimalPlaces: addSubDecimals ? addSubDecimalPlaces : 0,
+        includeMultiplication: incMult,
+        multCount: incMult ? perOp + (rem-- > 0 ? 1 : 0) : 0,
+        multDigits1: Math.max(1, Math.min(5, multDigits1 || 2)),
+        multDigits2: Math.max(1, Math.min(5, multDigits2 || 1)),
+        multHasDecimals: multDecimals,
+        multDecimalPlaces: multDecimals ? multDecimalPlaces : 0,
+        includeDivision: incDiv,
+        divCount: incDiv ? perOp + (rem-- > 0 ? 1 : 0) : 0,
+        divDividendDigits: safeDiv1,
+        divDivisorDigits: safeDiv2,
+        divHasDecimals: divDecimals,
+        divDecimalPlaces: divDecimals ? divDecimalPlaces : 0,
         timeLimitSeconds: tSec
       },
-      labelEn: `Mixed Arena (${digitsDifficulty}) • ${qCount} Qs / ${tSec}s`,
-      labelAr: `تحدي شامل (${digitsDifficulty === 'easy' ? 'سهل' : digitsDifficulty === 'medium' ? 'متوسط' : 'صعب'}) • ${qCount} سؤال / ${tSec}ث`,
+      labelEn: `Mixed Arena (${incAdd ? `${addSubNumbers}×${addSubDigits}D± ` : ''}${incMult ? `${multDigits1}×${multDigits2}D× ` : ''}${incDiv ? `${safeDiv1}÷${safeDiv2}D` : ''}) • ${qCount} Qs / ${tSec}s`,
+      labelAr: `تحدي شامل (${incAdd ? `${addSubNumbers}×${addSubDigits} جمع ` : ''}${incMult ? `${multDigits1}×${multDigits2} ضرب ` : ''}${incDiv ? `${safeDiv1}÷${safeDiv2} قسمة` : ''}) • ${qCount} سؤال / ${tSec}ث`,
       selectionMode
     };
   };
@@ -352,21 +409,37 @@ export const DuelArena: React.FC = () => {
                       </div>
                     </div>
 
-                    <button
-                      disabled={isBusy}
-                      onClick={() => {
-                        sounds.playKeyClick();
-                        setSelectedCardId(user?.equippedCharacterId || ownedCards[0]?.id || '');
-                        setSelectedTarget(player);
-                      }}
-                      className={`px-4 py-2.5 rounded-xl border-2 border-neutral-900 font-black text-xs uppercase shrink-0 cursor-pointer transition-all ${
-                        isBusy
-                          ? 'bg-neutral-200 text-neutral-400 border-neutral-400 cursor-not-allowed'
-                          : 'bg-rose-500 hover:bg-rose-600 text-white shadow-[0_3px_0_0_#171717] active:translate-y-0.5'
-                      }`}
-                    >
-                      ⚔️ {t('Challenge', 'تحدي')}
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onViewProfile && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playKeyClick();
+                            onViewProfile(player.email, player.nickname);
+                          }}
+                          className="px-3 py-2.5 rounded-xl border-2 border-neutral-900 bg-white hover:bg-amber-100 text-neutral-900 font-black text-xs cursor-pointer shadow-[0_3px_0_0_#171717] active:translate-y-0.5 flex items-center gap-1"
+                          title={t('View Squad & Profile', 'عرض البروفايل والتشكيلة')}
+                        >
+                          <User className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">{t('Profile', 'بروفايل')}</span>
+                        </button>
+                      )}
+                      <button
+                        disabled={isBusy}
+                        onClick={() => {
+                          sounds.playKeyClick();
+                          setSelectedCardId(user?.equippedCharacterId || ownedCards[0]?.id || '');
+                          setSelectedTarget(player);
+                        }}
+                        className={`px-4 py-2.5 rounded-xl border-2 border-neutral-900 font-black text-xs uppercase shrink-0 cursor-pointer transition-all ${
+                          isBusy
+                            ? 'bg-neutral-200 text-neutral-400 border-neutral-400 cursor-not-allowed'
+                            : 'bg-rose-500 hover:bg-rose-600 text-white shadow-[0_3px_0_0_#171717] active:translate-y-0.5'
+                        }`}
+                      >
+                        ⚔️ {t('Challenge', 'تحدي')}
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -736,38 +809,296 @@ export const DuelArena: React.FC = () => {
                     </div>
                   </div>
 
-                  <div>
-                    <span className="text-[11px] font-black text-neutral-700 block mb-1.5">
-                      {t('Difficulty Level:', 'مستوى الصعوبة:')}
-                    </span>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {[
-                        { id: 'easy', label: t('Easy (1-Digit)', 'سهل (رقم واحد)') },
-                        { id: 'medium', label: t('Medium (2-Digit)', 'متوسط (رقمين)') },
-                        { id: 'hard', label: t('Pro (3-Digit)', 'محترف (3 أرقام)') }
-                      ].map((lvl) => (
-                        <button
-                          key={lvl.id}
-                          type="button"
-                          onClick={() => setDigitsDifficulty(lvl.id as any)}
-                          className={`py-1.5 px-2 rounded-xl border text-[11px] font-black cursor-pointer ${
-                            digitsDifficulty === lvl.id
-                              ? 'bg-amber-400 text-neutral-900 border-neutral-900'
-                              : 'bg-white text-neutral-700 border-neutral-300'
-                          }`}
-                        >
-                          {lvl.label}
-                        </button>
-                      ))}
+                  {/* Exact Arena-Style Digits & Numbers Settings */}
+                  {(examType === 'add-sub' || examType === 'mixed') && (
+                    <div className="p-3 bg-white border-2 border-neutral-900 rounded-2xl space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-black text-neutral-900">
+                          {t('Addition & Subtraction Settings (±)', 'إعدادات الجمع والطرح (±)')}
+                        </span>
+                        {examType === 'mixed' && (
+                          <label className="flex items-center gap-1.5 text-[11px] font-black cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={mixedIncludeAddSub}
+                              onChange={(e) => setMixedIncludeAddSub(e.target.checked)}
+                              className="w-4 h-4 rounded border-neutral-900"
+                            />
+                            <span>{t('Include', 'تضمين')}</span>
+                          </label>
+                        )}
+                      </div>
+
+                      {(examType === 'add-sub' || mixedIncludeAddSub) && (
+                        <>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="flex items-center gap-1 text-[10px] font-black uppercase text-neutral-700 mb-1">
+                                <Layers className="w-3 h-3 text-amber-600" />
+                                {t('Rows / Numbers:', 'كم رقم (الصفوف):')}
+                              </label>
+                              <input
+                                type="number"
+                                min={2}
+                                max={10}
+                                value={addSubNumbers}
+                                onChange={(e) => setAddSubNumbers(Math.max(2, Math.min(10, parseInt(e.target.value) || 2)))}
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                              />
+                            </div>
+                            <div>
+                              <label className="flex items-center gap-1 text-[10px] font-black uppercase text-neutral-700 mb-1">
+                                <Hash className="w-3 h-3 text-amber-600" />
+                                {t('Digits Count:', 'كم ديجيت (الخانات):')}
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={5}
+                                value={addSubDigits}
+                                onChange={(e) => setAddSubDigits(Math.max(1, Math.min(5, parseInt(e.target.value) || 1)))}
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {[
+                              { id: 'simple', label: t('Simple / Direct', 'بسيط / مباشر') },
+                              { id: 'friends-5', label: t('Formulas of 5', 'أصدقاء 5') },
+                              { id: 'friends-10', label: t('Formulas of 10', 'أصدقاء 10') }
+                            ].map((f) => (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => setAddSubFormulaMode(f.id as any)}
+                                className={`py-1.5 px-1.5 rounded-xl border text-[10px] font-black cursor-pointer ${
+                                  addSubFormulaMode === f.id
+                                    ? 'bg-neutral-900 text-amber-300 border-neutral-900'
+                                    : 'bg-neutral-50 text-neutral-800 border-neutral-300'
+                                }`}
+                              >
+                                {f.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-neutral-200">
+                            <label className="flex items-center gap-1.5 text-[11px] font-black cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={addSubDecimals}
+                                onChange={(e) => setAddSubDecimals(e.target.checked)}
+                                className="w-4 h-4 rounded"
+                              />
+                              <span>{t('Decimals (.)', 'أرقام عشرية (.)')}</span>
+                            </label>
+                            {addSubDecimals && (
+                              <div className="flex gap-1">
+                                {[1, 2, 3].map((dp) => (
+                                  <button
+                                    key={dp}
+                                    type="button"
+                                    onClick={() => setAddSubDecimalPlaces(dp)}
+                                    className={`px-2 py-0.5 rounded-lg border text-[10px] font-mono font-black cursor-pointer ${
+                                      addSubDecimalPlaces === dp
+                                        ? 'bg-neutral-900 text-amber-300 border-neutral-900'
+                                        : 'bg-neutral-100 border-neutral-300'
+                                    }`}
+                                  >
+                                    {dp}D
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      )}
                     </div>
-                  </div>
+                  )}
+
+                  {(examType === 'multiplication' || examType === 'mixed') && (
+                    <div className="p-3 bg-white border-2 border-neutral-900 rounded-2xl space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-black text-neutral-900">
+                          {t('Multiplication Digits (×)', 'خانات الضرب (×)')}
+                        </span>
+                        {examType === 'mixed' && (
+                          <label className="flex items-center gap-1.5 text-[11px] font-black cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={mixedIncludeMult}
+                              onChange={(e) => setMixedIncludeMult(e.target.checked)}
+                              className="w-4 h-4 rounded border-neutral-900"
+                            />
+                            <span>{t('Include', 'تضمين')}</span>
+                          </label>
+                        )}
+                      </div>
+
+                      {(examType === 'multiplication' || mixedIncludeMult) && (
+                        <>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[10px] font-black uppercase text-neutral-700 mb-1">
+                                {t('1st Num Digits:', 'خانات الرقم الأول:')}
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={5}
+                                value={multDigits1}
+                                onChange={(e) => setMultDigits1(Math.max(1, Math.min(5, parseInt(e.target.value) || 1)))}
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-black uppercase text-neutral-700 mb-1">
+                                {t('2nd Num Digits:', 'خانات الرقم الثاني:')}
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={5}
+                                value={multDigits2}
+                                onChange={(e) => setMultDigits2(Math.max(1, Math.min(5, parseInt(e.target.value) || 1)))}
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-neutral-200">
+                            <label className="flex items-center gap-1.5 text-[11px] font-black cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={multDecimals}
+                                onChange={(e) => setMultDecimals(e.target.checked)}
+                                className="w-4 h-4 rounded"
+                              />
+                              <span>{t('Decimals (.)', 'أرقام عشرية (.)')}</span>
+                            </label>
+                            {multDecimals && (
+                              <div className="flex gap-1">
+                                {[1, 2, 3].map((dp) => (
+                                  <button
+                                    key={dp}
+                                    type="button"
+                                    onClick={() => setMultDecimalPlaces(dp)}
+                                    className={`px-2 py-0.5 rounded-lg border text-[10px] font-mono font-black cursor-pointer ${
+                                      multDecimalPlaces === dp
+                                        ? 'bg-neutral-900 text-amber-300 border-neutral-900'
+                                        : 'bg-neutral-100 border-neutral-300'
+                                    }`}
+                                  >
+                                    {dp}D
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {(examType === 'division' || examType === 'mixed') && (
+                    <div className="p-3 bg-white border-2 border-neutral-900 rounded-2xl space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-black text-neutral-900">
+                          {t('Division Digits (÷)', 'خانات القسمة (÷)')}
+                        </span>
+                        {examType === 'mixed' && (
+                          <label className="flex items-center gap-1.5 text-[11px] font-black cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={mixedIncludeDiv}
+                              onChange={(e) => setMixedIncludeDiv(e.target.checked)}
+                              className="w-4 h-4 rounded border-neutral-900"
+                            />
+                            <span>{t('Include', 'تضمين')}</span>
+                          </label>
+                        )}
+                      </div>
+
+                      {(examType === 'division' || mixedIncludeDiv) && (
+                        <>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[10px] font-black uppercase text-neutral-700 mb-1">
+                                {t('Dividend Digits:', 'خانات المقسوم:')}
+                              </label>
+                              <input
+                                type="number"
+                                min={2}
+                                max={6}
+                                value={divDividendDigits}
+                                onChange={(e) => {
+                                  const next = Math.max(2, Math.min(6, parseInt(e.target.value) || 2));
+                                  setDivDividendDigits(next);
+                                  if (divDivisorDigits >= next) setDivDivisorDigits(next - 1);
+                                }}
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-black uppercase text-neutral-700 mb-1">
+                                {t('Divisor Digits:', 'خانات المقسوم عليه:')}
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={Math.max(1, divDividendDigits - 1)}
+                                value={divDivisorDigits}
+                                onChange={(e) =>
+                                  setDivDivisorDigits(
+                                    Math.max(1, Math.min(divDividendDigits - 1, parseInt(e.target.value) || 1))
+                                  )
+                                }
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-neutral-200">
+                            <label className="flex items-center gap-1.5 text-[11px] font-black cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={divDecimals}
+                                onChange={(e) => setDivDecimals(e.target.checked)}
+                                className="w-4 h-4 rounded"
+                              />
+                              <span>{t('Decimals (.)', 'أرقام عشرية (.)')}</span>
+                            </label>
+                            {divDecimals && (
+                              <div className="flex gap-1">
+                                {[1, 2, 3].map((dp) => (
+                                  <button
+                                    key={dp}
+                                    type="button"
+                                    onClick={() => setDivDecimalPlaces(dp)}
+                                    className={`px-2 py-0.5 rounded-lg border text-[10px] font-mono font-black cursor-pointer ${
+                                      divDecimalPlaces === dp
+                                        ? 'bg-neutral-900 text-amber-300 border-neutral-900'
+                                        : 'bg-neutral-100 border-neutral-300'
+                                    }`}
+                                  >
+                                    {dp}D
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
 
                   {selectionMode === 'challenger-pick' && (
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <div>
                         <span className="text-[10px] font-black text-neutral-600 block mb-1">{t('Questions', 'عدد الأسئلة')}</span>
                         <div className="flex gap-1">
-                          {[5, 10, 15].map((q) => (
+                          {[5, 10, 15, 20].map((q) => (
                             <button
                               key={q}
                               type="button"

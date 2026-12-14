@@ -107,6 +107,14 @@ export interface UserStats {
   characterCounts?: Record<string, number>;
 }
 
+export type FormationId = '4-3-3' | '4-4-2' | '3-5-2' | '4-2-3-1';
+
+export interface UserSquad {
+  formation: FormationId;
+  slots: (string | null)[];
+  managerId: string | null;
+}
+
 export interface UserAccount {
   email: string;
   nickname: string;
@@ -115,6 +123,7 @@ export interface UserAccount {
   unlockedCharacters: string[];
   characterCounts?: Record<string, number>;
   equippedCharacterId: string;
+  squad?: UserSquad;
   stats: UserStats;
   history: QuizSessionSummary[];
 }
@@ -133,7 +142,57 @@ export interface StudentRosterRecord {
   lastActiveDate?: string;
   equippedCharacterId: string;
   unlockedCount?: number;
+  unlockedCharacters?: string[];
+  characterCounts?: Record<string, number>;
+  squad?: UserSquad;
+  duelWins?: number;
+  duelLosses?: number;
   lastActive: string;
+}
+
+export interface PublicPlayerProfile {
+  id: string;
+  email: string;
+  nickname: string;
+  coins: number;
+  accuracy: number;
+  totalSolved: number;
+  totalCorrect: number;
+  bestStreak: number;
+  dailyStreak: number;
+  duelWins: number;
+  duelLosses: number;
+  equippedCharacterId: string;
+  unlockedCharacters: string[];
+  characterCounts: Record<string, number>;
+  squad: UserSquad;
+}
+
+export interface FriendRequestRecord {
+  id: string;
+  senderEmail: string;
+  senderNickname: string;
+  senderAvatarId: string;
+  receiverEmail: string;
+  receiverNickname: string;
+  receiverAvatarId: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
+}
+
+export interface CardTradeRecord {
+  id: string;
+  senderEmail: string;
+  senderNickname: string;
+  senderAvatarId: string;
+  receiverEmail: string;
+  receiverNickname: string;
+  receiverAvatarId: string;
+  offeredCardId: string;
+  requestedCardId: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface AddSubSettings {

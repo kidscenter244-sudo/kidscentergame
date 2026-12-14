@@ -500,7 +500,7 @@ export const DuelGlobalOverlays: React.FC = () => {
                       <div>
                         <span className="text-[10px] font-bold text-neutral-600 block mb-1">{t('Questions', 'الأسئلة')}</span>
                         <div className="flex gap-1">
-                          {[5, 10, 15].map((n) => (
+                          {[5, 10, 15, 20].map((n) => (
                             <button
                               key={n}
                               type="button"

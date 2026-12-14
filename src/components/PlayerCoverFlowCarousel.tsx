@@ -32,7 +32,7 @@ export const PlayerCoverFlowCarousel: React.FC<PlayerCoverFlowCarouselProps> = (
   const { t } = useLanguage();
   const [confirmSellId, setConfirmSellId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterCategory, setFilterCategory] = useState<'all' | 'ballondor' | 'mythic' | 'legendary' | 'epic'>('all');
+  const [filterCategory, setFilterCategory] = useState<'all' | 'managers' | 'ballondor' | 'mythic' | 'legendary' | 'epic'>('all');
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : false
   );
@@ -47,16 +47,21 @@ export const PlayerCoverFlowCarousel: React.FC<PlayerCoverFlowCarouselProps> = (
 
   const filteredCharacters = useMemo(() => {
     const q = searchTerm.toLowerCase();
-    return characters.filter((c) => {
+    const list = characters.filter((c) => {
       const matchesSearch =
         !q || c.name.toLowerCase().includes(q) || c.title.toLowerCase().includes(q);
       if (!matchesSearch) return false;
+      if (filterCategory === 'managers') return c.category === 'manager';
       if (filterCategory === 'ballondor') return c.hasBallonDor;
-      if (filterCategory === 'mythic') return c.tier === 'Mythic';
-      if (filterCategory === 'legendary') return c.tier === 'Legendary';
-      if (filterCategory === 'epic') return c.tier === 'Epic';
+      if (filterCategory === 'mythic') return c.tier === 'Mythic' && c.category !== 'manager';
+      if (filterCategory === 'legendary') return c.tier === 'Legendary' && c.category !== 'manager';
+      if (filterCategory === 'epic') return c.tier === 'Epic' && c.category !== 'manager';
       return true;
     });
+    if (filterCategory === 'managers') {
+      return [...list].sort((a, b) => b.price - a.price);
+    }
+    return list;
   }, [characters, searchTerm, filterCategory]);
 
   // Keep track of current index in the filtered list
@@ -174,6 +179,7 @@ export const PlayerCoverFlowCarousel: React.FC<PlayerCoverFlowCarouselProps> = (
         <div className="flex flex-wrap items-center gap-1.5 w-full md:w-auto justify-start md:justify-end">
           {[
             { id: 'all', label: t(`All (${characters.length})`, `الكل (${characters.length})`) },
+            { id: 'managers', label: t('👔 Managers (5)', '👔 المدربون (5)') },
             { id: 'ballondor', label: t("🏆 Ballon d'Or Legends", '🏆 أساطير الكرة الذهبية') },
             { id: 'mythic', label: t('⭐ Mythic', '⭐ ميثيك') },
             { id: 'legendary', label: t('👑 Legendary', '👑 أسطوري') },
@@ -385,9 +391,9 @@ export const PlayerCoverFlowCarousel: React.FC<PlayerCoverFlowCarouselProps> = (
               />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="px-2 py-0.5 bg-neutral-900 text-white font-black text-[10px] uppercase rounded-md">
-                  {activeChar.tier} Tier
+                  {activeChar.category === 'manager' ? t('👔 Head Coach', '👔 مدرب') : `${activeChar.tier} Tier`}
                 </span>
                 <span className="font-mono text-xs font-black text-amber-600 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md">
                   OVR {overallRating}
@@ -410,9 +416,11 @@ export const PlayerCoverFlowCarousel: React.FC<PlayerCoverFlowCarouselProps> = (
 
           {/* Quick Counter Indicator */}
           <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto font-mono text-xs font-black text-neutral-600 bg-neutral-100 px-3 py-1.5 rounded-xl border border-neutral-300">
-            <span className="text-amber-700">{t('🪙 Low → High', '🪙 من الأقل للأعلى')}</span>
+            <span className="text-amber-700">
+              {filterCategory === 'managers' ? t('🪙 High → Low', '🪙 من الأغلى للأرخص') : t('🪙 Low → High', '🪙 من الأقل للأعلى')}
+            </span>
             <span className="text-neutral-300">•</span>
-            <span>{t(`Player ${activeIndex + 1} of ${filteredCharacters.length}`, `لاعب ${activeIndex + 1} من ${filteredCharacters.length}`)}</span>
+            <span>{t(`Card ${activeIndex + 1} of ${filteredCharacters.length}`, `بطاقة ${activeIndex + 1} من ${filteredCharacters.length}`)}</span>
           </div>
         </div>
 

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { UserAccount, QuizSessionSummary, StudentRosterRecord } from '../types';
+import { UserAccount, QuizSessionSummary, StudentRosterRecord, UserSquad, FormationId } from '../types';
 import { CHARACTERS } from '../data/characters';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
@@ -20,6 +20,8 @@ interface AuthContextType {
   consumeCharacterCopy: (characterId: string) => boolean;
   recordDuelResult: (outcome: 'win' | 'loss' | 'draw') => void;
   equipCharacter: (characterId: string) => void;
+  updateSquad: (nextSquad: UserSquad) => void;
+  reloadProfile: () => Promise<void>;
   saveSession: (session: QuizSessionSummary) => void;
   exportSyncCode: () => string;
   importSyncCode: (code: string) => { success: boolean; message: string };
@@ -118,6 +120,40 @@ const buildCharacterCounts = (
   return counts;
 };
 
+const VALID_FORMATIONS: FormationId[] = ['4-3-3', '4-4-2', '3-5-2', '4-2-3-1'];
+const MANAGER_IDS = new Set(CHARACTERS.filter((c) => c.category === 'manager').map((c) => c.id));
+
+export const createEmptySquad = (formation: FormationId = '4-3-3'): UserSquad => ({
+  formation,
+  slots: Array(11).fill(null),
+  managerId: null
+});
+
+export const normalizeSquad = (
+  rawSquad: UserSquad | any,
+  counts: Record<string, number>
+): UserSquad => {
+  const formation: FormationId = VALID_FORMATIONS.includes(rawSquad?.formation)
+    ? rawSquad.formation
+    : '4-3-3';
+  const rawSlots: (string | null)[] = Array.isArray(rawSquad?.slots) ? rawSquad.slots : [];
+  const seenPlayers = new Set<string>();
+  const slots: (string | null)[] = Array.from({ length: 11 }, (_, idx) => {
+    const cid = typeof rawSlots[idx] === 'string' ? rawSlots[idx] : null;
+    if (!cid || (counts[cid] || 0) < 1 || MANAGER_IDS.has(cid) || seenPlayers.has(cid)) {
+      return null;
+    }
+    seenPlayers.add(cid);
+    return cid;
+  });
+  const rawManagerId = typeof rawSquad?.managerId === 'string' ? rawSquad.managerId : null;
+  const managerId =
+    rawManagerId && (counts[rawManagerId] || 0) >= 1 && MANAGER_IDS.has(rawManagerId)
+      ? rawManagerId
+      : null;
+  return { formation, slots, managerId };
+};
+
 const normalizeInventory = (profile: UserAccount): UserAccount => {
   const counts = buildCharacterCounts(
     profile.unlockedCharacters,
@@ -129,11 +165,13 @@ const normalizeInventory = (profile: UserAccount): UserAccount => {
     profile.equippedCharacterId && unlocked.includes(profile.equippedCharacterId)
       ? profile.equippedCharacterId
       : unlocked[0] || '';
+  const squad = normalizeSquad(profile.squad, counts);
   return {
     ...profile,
     unlockedCharacters: unlocked,
     characterCounts: counts,
     equippedCharacterId: equipped,
+    squad,
     stats: {
       ...profile.stats,
       characterCounts: counts
@@ -261,6 +299,7 @@ const mapProfile = (row: any, email: string): UserAccount => {
       row.equipped_character_id && counts[row.equipped_character_id] > 0
         ? row.equipped_character_id
         : Object.keys(counts)[0] || '',
+    squad: normalizeSquad(row.squad || rowStats.squad, counts),
     stats: {
       totalSolved: 0,
       totalCorrect: 0,
@@ -288,6 +327,12 @@ const mapRosterRow = (row: any): StudentRosterRecord => {
     ? String(row.last_active_date).slice(0, 10)
     : stats.lastActiveDate;
   const rawDaily = Number(row.daily_streak ?? stats.dailyStreak ?? 0);
+  const counts = buildCharacterCounts(
+    Array.isArray(row.unlocked_characters) ? row.unlocked_characters : [],
+    row.character_counts,
+    stats.characterCounts
+  );
+  const unlockedCharacters = Object.keys(counts);
   return {
     id: String(row.id),
     name: row.nickname || 'Math Champion',
@@ -304,7 +349,12 @@ const mapRosterRow = (row: any): StudentRosterRecord => {
         : getActiveDisplayDailyStreak(rawDaily, lastActiveDate),
     lastActiveDate,
     equippedCharacterId: row.equipped_character_id || '',
-    unlockedCount: Number(row.unlocked_count ?? (row.unlocked_characters || []).length ?? 0),
+    unlockedCount: Number(row.unlocked_count ?? unlockedCharacters.length ?? 0),
+    unlockedCharacters,
+    characterCounts: counts,
+    squad: normalizeSquad(row.squad || stats.squad, counts),
+    duelWins: Number(row.duel_wins ?? stats.duelWins ?? 0),
+    duelLosses: Number(row.duel_losses ?? stats.duelLosses ?? 0),
     lastActive: row.updated_at || 'Recently active'
   };
 };
@@ -423,6 +473,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const persistProfile = async (authId: string, profile: UserAccount) => {
     if (!isSupabaseConfigured) return;
+    const statsWithSquad = {
+      ...profile.stats,
+      squad: profile.squad || createEmptySquad()
+    };
     const basePayload = {
       id: authId,
       email: profile.email,
@@ -431,7 +485,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       coins: clampPgInt(profile.coins, 0),
       unlocked_characters: profile.unlockedCharacters,
       equipped_character_id: profile.equippedCharacterId,
-      stats: profile.stats,
+      stats: statsWithSquad,
       history: profile.history,
       updated_at: new Date().toISOString()
     };
@@ -446,7 +500,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...streakPayload,
       character_counts: profile.characterCounts || {},
       duel_wins: clampPgInt(profile.stats.duelWins, 0),
-      duel_losses: clampPgInt(profile.stats.duelLosses, 0)
+      duel_losses: clampPgInt(profile.stats.duelLosses, 0),
+      squad: profile.squad || createEmptySquad()
     };
 
     const isMissingColumnErr = (err: any) => {
@@ -461,7 +516,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         msg.includes('last_active_date') ||
         msg.includes('character_counts') ||
         msg.includes('duel_wins') ||
-        msg.includes('duel_losses')
+        msg.includes('duel_losses') ||
+        msg.includes('squad')
       );
     };
 
@@ -469,6 +525,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!error) return;
 
     if (isMissingColumnErr(error)) {
+      const noSquadFull = {
+        ...streakPayload,
+        character_counts: profile.characterCounts || {},
+        duel_wins: clampPgInt(profile.stats.duelWins, 0),
+        duel_losses: clampPgInt(profile.stats.duelLosses, 0)
+      };
+      const { error: noSquadErr } = await supabase.from('profiles').upsert(noSquadFull, { onConflict: 'id' });
+      if (!noSquadErr) return;
+
       const { error: streakErr } = await supabase.from('profiles').upsert(streakPayload, { onConflict: 'id' });
       if (!streakErr) return;
       if (isMissingColumnErr(streakErr)) {
@@ -1139,6 +1204,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [saveUser]);
 
+  const updateSquad = useCallback((nextSquad: UserSquad) => {
+    const current = userRef.current;
+    if (!current || current.role !== 'student') return;
+    saveUser({ ...current, squad: nextSquad });
+  }, [saveUser]);
+
+  const reloadProfile = useCallback(async () => {
+    const current = userRef.current;
+    if (!current || current.role !== 'student') return;
+    const cleanEmail = current.email.toLowerCase();
+
+    if (!isSupabaseConfigured) {
+      const accounts = readLocalAccounts();
+      const found = accounts[cleanEmail]?.profile;
+      if (found) {
+        const cleaned = sanitizeUnearnedYamal(found);
+        setUser(cleaned);
+        userRef.current = cleaned;
+        localStorage.setItem(`kids_center_user_${cleanEmail}`, JSON.stringify(cleaned));
+      }
+      setStudentRoster(buildLocalRoster());
+      return;
+    }
+
+    const activeUid = authUserIdRef.current;
+    if (!activeUid) return;
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', activeUid).maybeSingle();
+    if (!error && data) {
+      const fresh = mapProfile(data, current.email);
+      setUser(fresh);
+      userRef.current = fresh;
+      localStorage.setItem(`kids_center_user_${cleanEmail}`, JSON.stringify(fresh));
+    }
+    await refreshStudentRoster();
+  }, [refreshStudentRoster]);
+
   const saveSession = useCallback((session: QuizSessionSummary) => {
     const current = userRef.current;
     if (!current || current.role !== 'student') return;
@@ -1233,6 +1334,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     consumeCharacterCopy,
     recordDuelResult,
     equipCharacter,
+    updateSquad,
+    reloadProfile,
     saveSession,
     exportSyncCode,
     importSyncCode,
@@ -1257,6 +1360,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     consumeCharacterCopy,
     recordDuelResult,
     equipCharacter,
+    updateSquad,
+    reloadProfile,
     saveSession,
     exportSyncCode,
     importSyncCode,

@@ -96,12 +96,13 @@ export function resolveFinalDuelExamConfig(
     finalExam.timeLimitSeconds = tSec;
     const s: any = { ...(finalExam.settings || {}) };
     if (finalExam.type === 'mixed') {
-      const half = Math.max(1, Math.floor(qCount / 2));
-      s.addSubCount = s.includeAddSub ? half : 0;
-      s.multCount = s.includeMultiplication ? qCount - (s.includeAddSub ? half : 0) : 0;
-      if (s.includeDivision && !s.includeMultiplication) {
-        s.divCount = qCount - (s.includeAddSub ? half : 0);
-      }
+      const enabledOps =
+        [s.includeAddSub, s.includeMultiplication, s.includeDivision].filter(Boolean).length || 1;
+      const perOp = Math.max(1, Math.floor(qCount / enabledOps));
+      let rem = qCount - perOp * enabledOps;
+      s.addSubCount = s.includeAddSub ? perOp + (rem-- > 0 ? 1 : 0) : 0;
+      s.multCount = s.includeMultiplication ? perOp + (rem-- > 0 ? 1 : 0) : 0;
+      s.divCount = s.includeDivision ? perOp + (rem-- > 0 ? 1 : 0) : 0;
       s.timeLimitSeconds = tSec;
     } else {
       s.questionCount = qCount;

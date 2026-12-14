@@ -1,12 +1,13 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useSocial } from '../context/SocialContext';
 import { useLanguage } from '../context/LanguageContext';
 import { sounds } from '../utils/audio';
-import { Calculator, Sparkles, GraduationCap, Crown, Flame, LogOut, Coins, Languages, Swords, PackageOpen } from 'lucide-react';
+import { Calculator, Sparkles, GraduationCap, Crown, Flame, LogOut, Coins, Languages, Swords, PackageOpen, Shield, Inbox } from 'lucide-react';
 import { CHARACTERS, getPlayerPhotoUrl } from '../data/characters';
 import { MathRobloxLogo } from './MathRobloxLogo';
 
-export type AppNavTab = 'training' | 'rewards-guide' | 'leaderboard' | 'duel' | 'packs' | 'locker' | 'history' | 'teacher';
+export type AppNavTab = 'training' | 'rewards-guide' | 'leaderboard' | 'duel' | 'squad' | 'packs' | 'locker' | 'friends' | 'history' | 'teacher';
 
 interface NavbarProps {
   activeTab: AppNavTab;
@@ -15,6 +16,7 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = React.memo(({ activeTab, setActiveTab }) => {
   const { user, openAuthModal, isTeacher, logout } = useAuth();
+  const { unreadInboxCount } = useSocial();
   const { lang, toggleLang, t } = useLanguage();
 
   const equippedChar = CHARACTERS.find((c) => c.id === user?.equippedCharacterId);
@@ -86,6 +88,28 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({ activeTab, setActiveT
               </span>
             </div>
 
+            {/* Friends & Inbox Notification Button */}
+            <button
+              onClick={() => {
+                sounds.playKeyClick();
+                setActiveTab('friends');
+              }}
+              className={`relative flex items-center gap-1 border-2 border-neutral-900 px-2 sm:px-2.5 py-1 rounded-xl shadow-[0_2px_0_0_#171717] cursor-pointer transition-all active:translate-y-0.5 text-xs font-black ${
+                activeTab === 'friends'
+                  ? 'bg-sky-500 text-white'
+                  : 'bg-sky-100 hover:bg-sky-200 text-sky-950'
+              }`}
+              title={t('Friends & Trade Inbox', 'الأصدقاء وصندوق الرسائل')}
+            >
+              <Inbox className="w-3.5 h-3.5" />
+              <span className="hidden md:inline text-[11px]">{t('Inbox', 'الرسائل')}</span>
+              {unreadInboxCount > 0 && (
+                <span className="px-1.5 py-0.2 bg-rose-600 text-white rounded-full text-[10px] font-mono leading-tight animate-pulse">
+                  {unreadInboxCount}
+                </span>
+              )}
+            </button>
+
             {/* Language Toggle (EN <-> عربي) */}
             <button
               onClick={() => {
@@ -151,7 +175,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({ activeTab, setActiveT
       {/* 2. FLOATING BOTTOM NAVIGATION DOCK */}
       <nav
         aria-label="Bottom Navigation"
-        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[98%] max-w-3xl bg-white border-2 sm:border-3 border-neutral-900 rounded-2xl sm:rounded-3xl p-1 sm:p-2 shadow-[0_6px_0_0_#171717] sm:shadow-[0_8px_0_0_#171717] flex items-center justify-around gap-0.5 sm:gap-1.5 select-none"
+        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[98%] max-w-4xl bg-white border-2 sm:border-3 border-neutral-900 rounded-2xl sm:rounded-3xl p-1 sm:p-2 shadow-[0_6px_0_0_#171717] sm:shadow-[0_8px_0_0_#171717] flex items-center justify-around gap-0.5 sm:gap-1.5 select-none"
       >
         <div className="flex items-center justify-around gap-0.5 sm:gap-1 w-full">
           <button
@@ -212,6 +236,21 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({ activeTab, setActiveT
           >
             <Swords className="w-4 h-4 sm:w-5 sm:h-5 mb-0.5" />
             <span className="text-[9px] sm:text-xs font-black leading-none whitespace-nowrap">{t('1v1 Duel', '1 ضد 1')}</span>
+          </button>
+
+          <button
+            onClick={() => {
+              sounds.playKeyClick();
+              setActiveTab('squad');
+            }}
+            className={`flex flex-col items-center justify-center py-1 sm:py-1.5 px-1.5 sm:px-2.5 rounded-xl sm:rounded-2xl transition-all cursor-pointer flex-1 ${
+              activeTab === 'squad'
+                ? 'bg-emerald-600 text-white shadow-xs scale-105 border-2 border-neutral-900'
+                : 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200'
+            }`}
+          >
+            <Shield className="w-4 h-4 sm:w-5 sm:h-5 mb-0.5" />
+            <span className="text-[9px] sm:text-xs font-black leading-none whitespace-nowrap">{t('Squad', 'تشكيلتي')}</span>
           </button>
 
           <button
