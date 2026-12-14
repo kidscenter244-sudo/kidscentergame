@@ -386,6 +386,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const teacherPasscodeRef = useRef<string | null>(null);
   teacherPasscodeRef.current = teacherPasscode;
   const inFlightSyncRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+  const inFlightRosterRef = useRef<Promise<StudentRosterRecord[]> | null>(null);
+  const lastRosterJsonRef = useRef<string>('');
 
   const loadTeacherRoster = useCallback(async (passcode: string) => {
     const clean = normalizePasscode(passcode);
@@ -456,34 +458,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     if (!isSupabaseConfigured) {
       const localRows = buildLocalRoster();
-      setStudentRoster(localRows);
+      const json = JSON.stringify(localRows);
+      if (json !== lastRosterJsonRef.current) {
+        lastRosterJsonRef.current = json;
+        setStudentRoster(localRows);
+      }
       return localRows;
     }
-    const { data, error } = await supabase.rpc('get_public_leaderboard');
-    if (error) {
-      console.warn('Could not load Supabase leaderboard:', formatSupabaseError(error));
-      try {
-        const { data: selfRows } = await supabase
-          .from('profiles')
-          .select('id, nickname, email, coins, equipped_character_id, unlocked_characters, stats, updated_at')
-          .eq('role', 'student')
-          .order('coins', { ascending: false })
-          .limit(50);
-        if (Array.isArray(selfRows) && selfRows.length > 0) {
-          const mapped = selfRows.map(mapRosterRow);
-          setStudentRoster(mapped);
-          return mapped;
-        }
-      } catch {
-        // ignore fallback query errors
-      }
-      const fallback = buildLocalRoster();
-      setStudentRoster((prev) => (prev.length > 0 ? prev : fallback));
-      return [];
+    if (inFlightRosterRef.current) {
+      return inFlightRosterRef.current;
     }
-    const mapped = (data || []).map(mapRosterRow);
-    setStudentRoster(mapped);
-    return mapped;
+    const promise = (async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_public_leaderboard');
+        if (error) {
+          console.warn('Could not load Supabase leaderboard:', formatSupabaseError(error));
+          try {
+            const { data: selfRows } = await supabase
+              .from('profiles')
+              .select('id, nickname, email, coins, equipped_character_id, unlocked_characters, stats, updated_at')
+              .eq('role', 'student')
+              .order('coins', { ascending: false })
+              .limit(50);
+            if (Array.isArray(selfRows) && selfRows.length > 0) {
+              const mapped = selfRows.map(mapRosterRow);
+              const json = JSON.stringify(mapped);
+              if (json !== lastRosterJsonRef.current) {
+                lastRosterJsonRef.current = json;
+                setStudentRoster(mapped);
+              }
+              return mapped;
+            }
+          } catch {
+            // ignore fallback query errors
+          }
+          const fallback = buildLocalRoster();
+          setStudentRoster((prev) => (prev.length > 0 ? prev : fallback));
+          return [];
+        }
+        const mapped = (data || []).map(mapRosterRow);
+        const json = JSON.stringify(mapped);
+        if (json !== lastRosterJsonRef.current) {
+          lastRosterJsonRef.current = json;
+          setStudentRoster(mapped);
+        }
+        return mapped;
+      } finally {
+        inFlightRosterRef.current = null;
+      }
+    })();
+    inFlightRosterRef.current = promise;
+    return promise;
   }, [loadTeacherRoster]);
 
   const persistProfile = async (authId: string, profile: UserAccount) => {

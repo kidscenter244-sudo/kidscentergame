@@ -210,7 +210,31 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const useFallbackTransportRef = useRef<boolean>(false);
   const serverSocialAvailableRef = useRef<boolean | null>(null);
   const tablesSocialAvailableRef = useRef<boolean | null>(null);
+  const publicProfileRpcAvailableRef = useRef<boolean | null>(null);
   const broadcastChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const inFlightInboxRef = useRef<Promise<void> | null>(null);
+  const lastReqsJsonRef = useRef<string>('[]');
+  const lastTradesJsonRef = useRef<string>('[]');
+  const studentRosterRef = useRef(studentRoster);
+  studentRosterRef.current = studentRoster;
+  const userRef = useRef(user);
+  userRef.current = user;
+
+  const commitSocialState = useCallback(
+    (nextReqs: FriendRequestRecord[], nextTrades: CardTradeRecord[]) => {
+      const reqJson = JSON.stringify(nextReqs);
+      if (reqJson !== lastReqsJsonRef.current) {
+        lastReqsJsonRef.current = reqJson;
+        setFriendRequests(nextReqs);
+      }
+      const trJson = JSON.stringify(nextTrades);
+      if (trJson !== lastTradesJsonRef.current) {
+        lastTradesJsonRef.current = trJson;
+        setCardTrades(nextTrades);
+      }
+    },
+    []
+  );
 
   const myEmail = (user?.email || '').trim().toLowerCase();
   const myUid = (authUserId || '').trim().toLowerCase();
@@ -230,7 +254,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (identifier: string, fallbackNickname?: string, fallbackAvatarId?: string) => {
       const clean = identifier.trim();
       const lower = clean.toLowerCase();
-      const rosterMatch = studentRoster.find(
+      const rosterMatch = studentRosterRef.current.find(
         (r) =>
           r.email.toLowerCase() === lower ||
           r.id.toLowerCase() === lower ||
@@ -251,7 +275,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const avatarId = rosterMatch?.equippedCharacterId || fallbackAvatarId || '';
       return { email, uid, nickname, avatarId };
     },
-    [studentRoster]
+    []
   );
 
   const matchesIdentifier = useCallback(
@@ -341,7 +365,8 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const rebuildFromOutbox = useCallback(
     (rosterInput?: StudentRosterRecord[], outboxOverride?: SocialOutboxState) => {
-      const roster = rosterInput || studentRoster;
+      const roster = rosterInput || studentRosterRef.current;
+      const activeUser = userRef.current;
       const nodes: Array<{
         id: string;
         email: string;
@@ -360,9 +385,9 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           nodes.push({
             id: myUid || rId,
             email: myEmail || rEmail,
-            name: user?.nickname || r.name,
-            equippedCharacterId: user?.equippedCharacterId || r.equippedCharacterId,
-            outbox: outboxOverride || user?.stats?.socialOutbox || r.socialOutbox || {}
+            name: activeUser?.nickname || r.name,
+            equippedCharacterId: activeUser?.equippedCharacterId || r.equippedCharacterId,
+            outbox: outboxOverride || activeUser?.stats?.socialOutbox || r.socialOutbox || {}
           });
         } else {
           nodes.push({
@@ -379,9 +404,9 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         nodes.push({
           id: myUid || myEmail,
           email: myEmail,
-          name: user?.nickname || myEmail.split('@')[0],
-          equippedCharacterId: user?.equippedCharacterId || '',
-          outbox: outboxOverride || user?.stats?.socialOutbox || {}
+          name: activeUser?.nickname || myEmail.split('@')[0],
+          equippedCharacterId: activeUser?.equippedCharacterId || '',
+          outbox: outboxOverride || activeUser?.stats?.socialOutbox || {}
         });
       }
 
@@ -467,20 +492,20 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       settleAcceptedTradesForSender(builtTrades);
-      setFriendRequests(builtReqs);
-      setCardTrades(builtTrades);
+      commitSocialState(builtReqs, builtTrades);
       return { builtReqs, builtTrades };
     },
-    [studentRoster, isMe, myUid, myEmail, user?.nickname, user?.equippedCharacterId, user?.stats?.socialOutbox, settleAcceptedTradesForSender]
+    [isMe, myUid, myEmail, settleAcceptedTradesForSender, commitSocialState]
   );
 
   const loadInboxFromServer = useCallback(async () => {
     if ((!myEmail && !myUid) || serverSocialAvailableRef.current === false) return false;
+    const activeUser = userRef.current;
     const params = new URLSearchParams();
     if (myEmail) params.set('email', myEmail);
     if (myUid) params.set('uid', myUid);
-    if (user?.nickname) params.set('nickname', user.nickname);
-    if (user?.equippedCharacterId) params.set('avatarId', user.equippedCharacterId);
+    if (activeUser?.nickname) params.set('nickname', activeUser.nickname);
+    if (activeUser?.equippedCharacterId) params.set('avatarId', activeUser.equippedCharacterId);
 
     const res = await safeFetchJson<any>(`/api/social/inbox?${params.toString()}`);
     if (!res.ok || !res.data || typeof res.data !== 'object') {
@@ -496,10 +521,9 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const settlements = Array.isArray(res.data.pending_settlements) ? res.data.pending_settlements : [];
 
     settleServerPendingTrades(settlements);
-    setFriendRequests(rawReqs.map(mapRawFriendRequest));
-    setCardTrades(rawTrades.map(mapRawCardTrade));
+    commitSocialState(rawReqs.map(mapRawFriendRequest), rawTrades.map(mapRawCardTrade));
     return true;
-  }, [myEmail, myUid, user?.nickname, user?.equippedCharacterId, settleServerPendingTrades]);
+  }, [myEmail, myUid, settleServerPendingTrades, commitSocialState]);
 
   const loadInboxFromSupabaseTables = useCallback(async () => {
     if (tablesSocialAvailableRef.current === false) return false;
@@ -534,114 +558,140 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const mappedReqs = (Array.isArray(reqsRes.data) ? reqsRes.data : []).map(mapRawFriendRequest);
     const mappedTrades = (Array.isArray(tradesRes.data) ? tradesRes.data : []).map(mapRawCardTrade);
     settleAcceptedTradesForSender(mappedTrades);
-    setFriendRequests(mappedReqs);
-    setCardTrades(mappedTrades);
+    commitSocialState(mappedReqs, mappedTrades);
     return true;
-  }, [myUid, settleAcceptedTradesForSender]);
+  }, [myUid, settleAcceptedTradesForSender, commitSocialState]);
+
+  const myRole = user?.role;
 
   const refreshSocialInbox = useCallback(async () => {
-    if ((!myEmail && !myUid) || user?.role !== 'student') {
-      setFriendRequests([]);
-      setCardTrades([]);
+    if ((!myEmail && !myUid) || myRole !== 'student') {
+      commitSocialState([], []);
       return;
     }
 
-    if (!isSupabaseConfigured) {
-      const allRequests = readLocalJson<FriendRequestRecord[]>(FRIEND_REQUESTS_KEY, []);
-      const allTrades = readLocalJson<CardTradeRecord[]>(CARD_TRADES_KEY, []);
-      const mineReq = allRequests.filter(
-        (r) => r.senderEmail.toLowerCase() === myEmail || r.receiverEmail.toLowerCase() === myEmail
-      );
-      const mineTrades = allTrades.filter(
-        (tr) => tr.senderEmail.toLowerCase() === myEmail || tr.receiverEmail.toLowerCase() === myEmail
-      );
-      setFriendRequests(mineReq);
-      setCardTrades(mineTrades);
+    if (inFlightInboxRef.current) {
+      return inFlightInboxRef.current;
+    }
 
-      const newlyAccepted = mineTrades.find(
-        (tr) =>
-          tr.status === 'accepted' &&
-          tr.senderEmail.toLowerCase() === myEmail &&
-          !syncedAcceptedTradeIdsRef.current.has(tr.id)
-      );
-      mineTrades.forEach((tr) => {
-        if (tr.status === 'accepted') syncedAcceptedTradeIdsRef.current.add(tr.id);
-      });
-      if (newlyAccepted) {
-        await reloadProfile();
+    const run = async () => {
+      if (!isSupabaseConfigured) {
+        const allRequests = readLocalJson<FriendRequestRecord[]>(FRIEND_REQUESTS_KEY, []);
+        const allTrades = readLocalJson<CardTradeRecord[]>(CARD_TRADES_KEY, []);
+        const mineReq = allRequests.filter(
+          (r) => r.senderEmail.toLowerCase() === myEmail || r.receiverEmail.toLowerCase() === myEmail
+        );
+        const mineTrades = allTrades.filter(
+          (tr) => tr.senderEmail.toLowerCase() === myEmail || tr.receiverEmail.toLowerCase() === myEmail
+        );
+        commitSocialState(mineReq, mineTrades);
+
+        const newlyAccepted = mineTrades.find(
+          (tr) =>
+            tr.status === 'accepted' &&
+            tr.senderEmail.toLowerCase() === myEmail &&
+            !syncedAcceptedTradeIdsRef.current.has(tr.id)
+        );
+        mineTrades.forEach((tr) => {
+          if (tr.status === 'accepted') syncedAcceptedTradeIdsRef.current.add(tr.id);
+        });
+        if (newlyAccepted) {
+          await reloadProfile();
+        }
+        return;
       }
-      return;
-    }
 
-    try {
-      if (!useFallbackTransportRef.current) {
-        const { data, error } = await supabase.rpc('get_my_social_inbox');
-        if (!error && data) {
-          const parsed = typeof data === 'string' ? JSON.parse(data) : data;
-          const rawReqs: any[] = Array.isArray(parsed?.friend_requests) ? parsed.friend_requests : [];
-          const rawTrades: any[] = Array.isArray(parsed?.card_trades) ? parsed.card_trades : [];
+      try {
+        if (!useFallbackTransportRef.current) {
+          const { data, error } = await supabase.rpc('get_my_social_inbox');
+          if (!error && data) {
+            const parsed = typeof data === 'string' ? JSON.parse(data) : data;
+            const rawReqs: any[] = Array.isArray(parsed?.friend_requests) ? parsed.friend_requests : [];
+            const rawTrades: any[] = Array.isArray(parsed?.card_trades) ? parsed.card_trades : [];
 
-          const mappedReqs = rawReqs.map(mapRawFriendRequest);
-          const mappedTrades = rawTrades.map(mapRawCardTrade);
+            const mappedReqs = rawReqs.map(mapRawFriendRequest);
+            const mappedTrades = rawTrades.map(mapRawCardTrade);
 
-          setFriendRequests(mappedReqs);
-          setCardTrades(mappedTrades);
+            commitSocialState(mappedReqs, mappedTrades);
 
-          const newlyAccepted = mappedTrades.find(
-            (tr) =>
-              tr.status === 'accepted' &&
-              isMe(tr.senderEmail, tr.senderId) &&
-              !syncedAcceptedTradeIdsRef.current.has(tr.id)
-          );
-          mappedTrades.forEach((tr) => {
-            if (tr.status === 'accepted') syncedAcceptedTradeIdsRef.current.add(tr.id);
-          });
-          if (newlyAccepted) {
-            await reloadProfile();
+            const newlyAccepted = mappedTrades.find(
+              (tr) =>
+                tr.status === 'accepted' &&
+                isMe(tr.senderEmail, tr.senderId) &&
+                !syncedAcceptedTradeIdsRef.current.has(tr.id)
+            );
+            mappedTrades.forEach((tr) => {
+              if (tr.status === 'accepted') syncedAcceptedTradeIdsRef.current.add(tr.id);
+            });
+            if (newlyAccepted) {
+              await reloadProfile();
+            }
+            return;
           }
-          return;
+          if (error && !isMissingSupabaseSocialError(error)) {
+            console.warn('get_my_social_inbox warning:', error.message);
+            return;
+          }
+          useFallbackTransportRef.current = true;
         }
-        if (error && !isMissingSupabaseSocialError(error)) {
-          console.warn('get_my_social_inbox warning:', error.message);
-          return;
-        }
-        useFallbackTransportRef.current = true;
+
+        if (await loadInboxFromServer()) return;
+        if (await loadInboxFromSupabaseTables()) return;
+
+        // Always-available zero-SQL transport via profiles.stats.socialOutbox + get_public_leaderboard
+        const freshRoster = await refreshStudentRoster();
+        rebuildFromOutbox(freshRoster);
+      } catch (e) {
+        console.warn('Social inbox refresh warning:', e);
       }
+    };
 
-      if (await loadInboxFromServer()) return;
-      if (await loadInboxFromSupabaseTables()) return;
-
-      // Always-available zero-SQL transport via profiles.stats.socialOutbox + get_public_leaderboard
-      const freshRoster = await refreshStudentRoster();
-      rebuildFromOutbox(freshRoster);
-    } catch (e) {
-      console.warn('Social inbox refresh warning:', e);
-    }
+    const p = run().finally(() => {
+      inFlightInboxRef.current = null;
+    });
+    inFlightInboxRef.current = p;
+    return p;
   }, [
     myEmail,
     myUid,
-    user?.role,
+    myRole,
     reloadProfile,
     isMe,
     loadInboxFromServer,
     loadInboxFromSupabaseTables,
     refreshStudentRoster,
-    rebuildFromOutbox
+    rebuildFromOutbox,
+    commitSocialState
   ]);
 
+  const refreshSocialInboxRef = useRef(refreshSocialInbox);
+  refreshSocialInboxRef.current = refreshSocialInbox;
+
   useEffect(() => {
-    if (!myEmail || user?.role !== 'student') {
-      setFriendRequests([]);
-      setCardTrades([]);
+    if (
+      isSupabaseConfigured &&
+      useFallbackTransportRef.current &&
+      serverSocialAvailableRef.current === false &&
+      tablesSocialAvailableRef.current === false &&
+      (myEmail || myUid) &&
+      myRole === 'student'
+    ) {
+      rebuildFromOutbox();
+    }
+  }, [studentRoster, user?.stats?.socialOutbox, myEmail, myUid, myRole, rebuildFromOutbox]);
+
+  useEffect(() => {
+    if (!myEmail || myRole !== 'student') {
+      commitSocialState([], []);
       return;
     }
 
-    void refreshSocialInbox();
+    void refreshSocialInboxRef.current();
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void refreshSocialInbox();
+        void refreshSocialInboxRef.current();
       }
-    }, 10000);
+    }, 30000);
 
     const handleStorage = (ev: StorageEvent) => {
       if (
@@ -650,7 +700,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ev.key === CARD_TRADES_KEY ||
         ev.key === LOCAL_ACCOUNTS_KEY
       ) {
-        void refreshSocialInbox();
+        void refreshSocialInboxRef.current();
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -660,13 +710,13 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       channel = supabase
         .channel('kids-center-social-outbox')
         .on('broadcast', { event: 'social:refresh' }, () => {
-          void refreshSocialInbox();
+          void refreshSocialInboxRef.current();
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'friend_requests' }, () => {
-          void refreshSocialInbox();
+          void refreshSocialInboxRef.current();
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'card_trades' }, () => {
-          void refreshSocialInbox();
+          void refreshSocialInboxRef.current();
         })
         .subscribe();
       broadcastChannelRef.current = channel;
@@ -680,7 +730,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         void supabase.removeChannel(channel);
       }
     };
-  }, [myEmail, user?.role, refreshSocialInbox]);
+  }, [myEmail, myUid, myRole, commitSocialState]);
 
   const incomingFriendRequests = useMemo(
     () =>
@@ -793,10 +843,40 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const clean = identifier.trim();
       if (!clean) return null;
       const lower = clean.toLowerCase();
+      const activeUser = userRef.current;
+      const activeRoster = studentRosterRef.current;
 
-      if (user && (user.email.toLowerCase() === lower || (myUid && myUid === lower))) {
-        return toPublicProfileFromLocal(user.email.toLowerCase(), user);
+      if (activeUser && (activeUser.email.toLowerCase() === lower || (myUid && myUid === lower))) {
+        return toPublicProfileFromLocal(activeUser.email.toLowerCase(), activeUser);
       }
+
+      const findRosterProfile = (list: StudentRosterRecord[]): PublicPlayerProfile | null => {
+        const rosterMatch = list.find(
+          (r) =>
+            r.email.toLowerCase() === lower ||
+            r.id.toLowerCase() === lower ||
+            r.socialOutbox?.email?.toLowerCase() === lower
+        );
+        if (!rosterMatch) return null;
+        const counts = extractCounts(rosterMatch);
+        return {
+          id: rosterMatch.id,
+          email: rosterMatch.email || rosterMatch.socialOutbox?.email || rosterMatch.id,
+          nickname: rosterMatch.name || fallbackName || 'Player',
+          coins: rosterMatch.coins,
+          accuracy: rosterMatch.accuracy,
+          totalSolved: rosterMatch.totalSolved,
+          totalCorrect: rosterMatch.totalCorrect,
+          bestStreak: rosterMatch.bestStreak,
+          dailyStreak: rosterMatch.dailyStreak,
+          duelWins: rosterMatch.duelWins || 0,
+          duelLosses: rosterMatch.duelLosses || 0,
+          equippedCharacterId: rosterMatch.equippedCharacterId || '',
+          unlockedCharacters: rosterMatch.unlockedCharacters || Object.keys(counts),
+          characterCounts: counts,
+          squad: rosterMatch.squad || createEmptySquad()
+        };
+      };
 
       if (!isSupabaseConfigured) {
         const accounts = readLocalJson<Record<string, LocalAccountEntry>>(LOCAL_ACCOUNTS_KEY, {});
@@ -814,37 +894,33 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (cached) {
           return toPublicProfileFromLocal(lower, cached);
         }
-        const rosterMatch = studentRoster.find(
-          (r) => r.email.toLowerCase() === lower || r.id.toLowerCase() === lower
-        );
-        if (rosterMatch) {
-          const counts = extractCounts(rosterMatch);
-          return {
-            id: rosterMatch.id,
-            email: rosterMatch.email || lower,
-            nickname: rosterMatch.name || fallbackName || 'Player',
-            coins: rosterMatch.coins,
-            accuracy: rosterMatch.accuracy,
-            totalSolved: rosterMatch.totalSolved,
-            totalCorrect: rosterMatch.totalCorrect,
-            bestStreak: rosterMatch.bestStreak,
-            dailyStreak: rosterMatch.dailyStreak,
-            duelWins: rosterMatch.duelWins || 0,
-            duelLosses: rosterMatch.duelLosses || 0,
-            equippedCharacterId: rosterMatch.equippedCharacterId || '',
-            unlockedCharacters: rosterMatch.unlockedCharacters || Object.keys(counts),
-            characterCounts: counts,
-            squad: rosterMatch.squad || createEmptySquad()
-          };
-        }
-        return null;
+        return findRosterProfile(activeRoster);
+      }
+
+      // Fast-path: studentRoster already holds all public profile fields + squad + cards
+      const cachedMatch = findRosterProfile(activeRoster);
+      if (cachedMatch) {
+        return cachedMatch;
+      }
+
+      if (publicProfileRpcAvailableRef.current === false) {
+        const fresh = await Promise.race([
+          refreshStudentRoster(),
+          new Promise<StudentRosterRecord[]>((resolve) => window.setTimeout(() => resolve([]), 4000))
+        ]);
+        return findRosterProfile(fresh);
       }
 
       try {
-        const { data, error } = await supabase.rpc('get_public_player_profile', {
-          p_identifier: clean
-        });
+        const rpcRes = await Promise.race([
+          supabase.rpc('get_public_player_profile', { p_identifier: clean }),
+          new Promise<{ data: null; error: { message: string } }>((resolve) =>
+            window.setTimeout(() => resolve({ data: null, error: { message: 'timeout' } }), 3500)
+          )
+        ]);
+        const { data, error } = rpcRes;
         if (!error && data) {
+          publicProfileRpcAvailableRef.current = true;
           const row = Array.isArray(data) ? data[0] : data;
           if (row) {
             const stats = row.stats && typeof row.stats === 'object' ? row.stats : {};
@@ -877,40 +953,20 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               squad: normalizeSquad(row.squad || stats.squad, counts)
             };
           }
+        } else if (error && isMissingSupabaseSocialError(error)) {
+          publicProfileRpcAvailableRef.current = false;
         }
       } catch (e) {
         console.warn('get_public_player_profile RPC fallback:', e);
       }
 
-      const rosterMatch = studentRoster.find(
-        (r) =>
-          r.email.toLowerCase() === lower ||
-          r.id.toLowerCase() === lower ||
-          r.socialOutbox?.email?.toLowerCase() === lower
-      );
-      if (rosterMatch) {
-        const counts = extractCounts(rosterMatch);
-        return {
-          id: rosterMatch.id,
-          email: rosterMatch.email || rosterMatch.socialOutbox?.email || rosterMatch.id,
-          nickname: rosterMatch.name || fallbackName || 'Player',
-          coins: rosterMatch.coins,
-          accuracy: rosterMatch.accuracy,
-          totalSolved: rosterMatch.totalSolved,
-          totalCorrect: rosterMatch.totalCorrect,
-          bestStreak: rosterMatch.bestStreak,
-          dailyStreak: rosterMatch.dailyStreak,
-          duelWins: rosterMatch.duelWins || 0,
-          duelLosses: rosterMatch.duelLosses || 0,
-          equippedCharacterId: rosterMatch.equippedCharacterId || '',
-          unlockedCharacters: rosterMatch.unlockedCharacters || Object.keys(counts),
-          characterCounts: counts,
-          squad: rosterMatch.squad || createEmptySquad()
-        };
-      }
-      return null;
+      const fresh = await Promise.race([
+        refreshStudentRoster(),
+        new Promise<StudentRosterRecord[]>((resolve) => window.setTimeout(() => resolve([]), 4000))
+      ]);
+      return findRosterProfile(fresh);
     },
-    [user, myUid, studentRoster]
+    [myUid, refreshStudentRoster]
   );
 
   const sendFriendRequest = useCallback(

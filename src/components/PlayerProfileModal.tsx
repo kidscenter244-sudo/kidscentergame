@@ -48,12 +48,15 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
   const [showTradeBox, setShowTradeBox] = useState(initialOpenTrade);
   const [offeredCardId, setOfferedCardId] = useState<string>('');
   const [requestedCardId, setRequestedCardId] = useState<string>('');
+  const getPublicProfileRef = React.useRef(getPublicProfile);
+  getPublicProfileRef.current = getPublicProfile;
 
   useEffect(() => {
     if (!identifier) {
       setProfile(null);
       setFeedback(null);
       setShowTradeBox(false);
+      setLoading(false);
       return;
     }
     let alive = true;
@@ -62,15 +65,23 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
     setShowTradeBox(initialOpenTrade);
     setOfferedCardId('');
     setRequestedCardId('');
-    void getPublicProfile(identifier, fallbackNickname).then((res) => {
-      if (!alive) return;
-      setProfile(res);
-      setLoading(false);
-    });
+    void getPublicProfileRef
+      .current(identifier, fallbackNickname)
+      .then((res) => {
+        if (!alive) return;
+        setProfile(res);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setProfile(null);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
     return () => {
       alive = false;
     };
-  }, [identifier, fallbackNickname, initialOpenTrade, getPublicProfile]);
+  }, [identifier, fallbackNickname, initialOpenTrade]);
 
   const myOwnedCards = useMemo(() => {
     const counts = user?.characterCounts || {};
