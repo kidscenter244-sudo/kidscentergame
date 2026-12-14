@@ -216,6 +216,20 @@ create policy "Users can view their own friend requests"
   to authenticated
   using (auth.uid() = sender_id or auth.uid() = receiver_id);
 
+drop policy if exists "Users can insert friend requests as sender" on public.friend_requests;
+create policy "Users can insert friend requests as sender"
+  on public.friend_requests for insert
+  to authenticated
+  with check (auth.uid() = sender_id);
+
+drop policy if exists "Receivers can update friend requests" on public.friend_requests;
+create policy "Receivers can update friend requests"
+  on public.friend_requests for update
+  to authenticated
+  using (auth.uid() = receiver_id);
+
+grant select, insert, update on public.friend_requests to authenticated;
+
 -- 4. Two-Party Player Card Trades table
 create table if not exists public.card_trades (
   id uuid primary key default gen_random_uuid(),
@@ -244,6 +258,8 @@ create policy "Users can view their own card trades"
   on public.card_trades for select
   to authenticated
   using (auth.uid() = sender_id or auth.uid() = receiver_id);
+
+grant select on public.card_trades to authenticated;
 
 -- 5. Helper function to normalize effective card counts jsonb for a profile
 create or replace function public.effective_card_counts(
@@ -736,3 +752,6 @@ begin
   alter publication supabase_realtime add table public.card_trades;
 exception when others then null;
 end $$;
+
+-- Reload PostgREST schema cache immediately so new RPC functions and tables are callable right away
+notify pgrst, 'reload schema';

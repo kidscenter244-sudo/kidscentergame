@@ -151,16 +151,46 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
 
+    const isMissingRpcErr = (err: any) => {
+      const msg = String(err?.message || '').toLowerCase();
+      const code = String(err?.code || '');
+      return code === 'PGRST202' || msg.includes('schema cache') || msg.includes('could not find the function');
+    };
+
     try {
       const { data, error } = await supabase.rpc('get_my_social_inbox');
-      if (error || !data) {
-        if (error) console.warn('get_my_social_inbox warning:', error.message);
-        return;
-      }
+      let rawReqs: any[] = [];
+      let rawTrades: any[] = [];
 
-      const parsed = typeof data === 'string' ? JSON.parse(data) : data;
-      const rawReqs: any[] = Array.isArray(parsed?.friend_requests) ? parsed.friend_requests : [];
-      const rawTrades: any[] = Array.isArray(parsed?.card_trades) ? parsed.card_trades : [];
+      if (error || !data) {
+        if (error && isMissingRpcErr(error)) {
+          const { data: authData } = await supabase.auth.getUser();
+          const uid = authData?.user?.id;
+          if (!uid) return;
+          const [reqsRes, tradesRes] = await Promise.all([
+            supabase
+              .from('friend_requests')
+              .select('*')
+              .or(`sender_id.eq.${uid},receiver_id.eq.${uid}`)
+              .order('created_at', { ascending: false }),
+            supabase
+              .from('card_trades')
+              .select('*')
+              .or(`sender_id.eq.${uid},receiver_id.eq.${uid}`)
+              .order('created_at', { ascending: false })
+          ]);
+          if (reqsRes.error && tradesRes.error) return;
+          rawReqs = Array.isArray(reqsRes.data) ? reqsRes.data : [];
+          rawTrades = Array.isArray(tradesRes.data) ? tradesRes.data : [];
+        } else {
+          if (error) console.warn('get_my_social_inbox warning:', error.message);
+          return;
+        }
+      } else {
+        const parsed = typeof data === 'string' ? JSON.parse(data) : data;
+        rawReqs = Array.isArray(parsed?.friend_requests) ? parsed.friend_requests : [];
+        rawTrades = Array.isArray(parsed?.card_trades) ? parsed.card_trades : [];
+      }
 
       const mappedReqs: FriendRequestRecord[] = rawReqs.map((r) => ({
         id: String(r.id),
@@ -527,12 +557,49 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         p_receiver_identifier: targetIdentifier.trim()
       });
       if (error) {
+        const errMsg = String(error.message || '').toLowerCase();
+        const isSchemaMissing =
+          error.code === 'PGRST202' ||
+          errMsg.includes('schema cache') ||
+          errMsg.includes('could not find the function');
+        if (isSchemaMissing) {
+          const { data: authData } = await supabase.auth.getUser();
+          const uid = authData?.user?.id;
+          const clean = targetIdentifier.trim().toLowerCase();
+          const rosterMatch = studentRoster.find(
+            (r) => r.email.toLowerCase() === clean || r.id.toLowerCase() === clean
+          );
+          const receiverId =
+            rosterMatch && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rosterMatch.id) ? rosterMatch.id : null;
+          if (uid && receiverId && receiverId !== uid) {
+            const { error: insertErr } = await supabase.from('friend_requests').insert({
+              sender_id: uid,
+              sender_email: myEmail,
+              sender_nickname: user.nickname,
+              sender_avatar_id: user.equippedCharacterId || '',
+              receiver_id: receiverId,
+              receiver_email: (rosterMatch?.email || clean).toLowerCase(),
+              receiver_nickname: rosterMatch?.name || targetNickname || clean.split('@')[0],
+              receiver_avatar_id: rosterMatch?.equippedCharacterId || targetAvatarId || '',
+              status: 'pending'
+            });
+            if (!insertErr) {
+              await refreshSocialInbox();
+              return { ok: true, message: 'Friend request sent!' };
+            }
+          }
+          return {
+            ok: false,
+            message:
+              'يرجى تشغيل كود SQL المحدّث في Supabase SQL Editor (شامل NOTIFY pgrst) ليتم تحديث الدوال / Please run the updated SQL migration in Supabase SQL Editor.'
+          };
+        }
         return { ok: false, message: error.message || 'Could not send friend request.' };
       }
       await refreshSocialInbox();
       return { ok: true, message: 'Friend request sent!' };
     },
-    [user, myEmail, getPublicProfile, refreshSocialInbox]
+    [user, myEmail, studentRoster, getPublicProfile, refreshSocialInbox]
   );
 
   const respondFriendRequest = useCallback(
@@ -562,6 +629,17 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         p_accept: accept
       });
       if (error) {
+        const errMsg = String(error.message || '').toLowerCase();
+        if (error.code === 'PGRST202' || errMsg.includes('schema cache') || errMsg.includes('could not find the function')) {
+          const { error: updErr } = await supabase
+            .from('friend_requests')
+            .update({ status: accept ? 'accepted' : 'declined', updated_at: new Date().toISOString() })
+            .eq('id', requestId);
+          if (!updErr) {
+            await refreshSocialInbox();
+            return { ok: true, message: accept ? 'Friend request accepted!' : 'Friend request declined.' };
+          }
+        }
         return { ok: false, message: error.message || 'Failed to respond to request.' };
       }
       await refreshSocialInbox();
