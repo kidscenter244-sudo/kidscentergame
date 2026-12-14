@@ -213,6 +213,8 @@ export const SquadPitchView: React.FC<SquadPitchViewProps> = ({
                           <img
                             src={getPlayerPhotoUrl(player)}
                             alt={player.name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover object-top"
                             onError={(e) => {
                               (e.target as HTMLImageElement).src = '/images/players/kane-9.jpg';

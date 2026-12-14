@@ -1,10 +1,80 @@
 -- Kids Center Pro Games: 11-Player Squad Formation, Friends System, Inbox Notifications & Two-Party Card Trading
 
--- 1. Add squad column to public.profiles (stores formation + 11 slots + managerId)
+-- 0. Ensure base columns & overflow-safe helper exist on public.profiles (safe for older schemas)
 alter table public.profiles
+  add column if not exists email text,
+  add column if not exists nickname text not null default 'Math Champion',
+  add column if not exists role text not null default 'student',
+  add column if not exists coins integer not null default 450,
+  add column if not exists unlocked_characters text[] not null default array[]::text[],
+  add column if not exists equipped_character_id text not null default '',
+  add column if not exists character_counts jsonb not null default '{}'::jsonb,
+  add column if not exists duel_wins integer not null default 0,
+  add column if not exists duel_losses integer not null default 0,
+  add column if not exists daily_streak integer not null default 0,
+  add column if not exists last_active_date date,
+  add column if not exists stats jsonb not null default '{"totalSolved":0,"totalCorrect":0,"totalCoinsEarned":450,"bestStreak":0}'::jsonb,
+  add column if not exists history jsonb not null default '[]'::jsonb,
+  add column if not exists updated_at timestamptz not null default now(),
   add column if not exists squad jsonb not null default '{"formation":"4-3-3","slots":[null,null,null,null,null,null,null,null,null,null,null],"managerId":null}'::jsonb;
 
--- 2. Update public leaderboard RPC to include email & squad for profile inspection
+-- Backfill email from auth.users for any existing profiles missing an email
+update public.profiles p
+set email = lower(u.email)
+from auth.users u
+where p.id = u.id
+  and (p.email is null or trim(p.email) = '');
+
+-- Keep future signups populated with email
+create or replace function public.handle_new_kids_center_user()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  insert into public.profiles (id, email, nickname, role, unlocked_characters, equipped_character_id, daily_streak, last_active_date)
+  values (
+    new.id,
+    lower(new.email),
+    coalesce(new.raw_user_meta_data->>'nickname', split_part(new.email, '@', 1)),
+    'student',
+    array[]::text[],
+    '',
+    1,
+    current_date
+  )
+  on conflict (id) do update set email = coalesce(excluded.email, public.profiles.email);
+  return new;
+end;
+$$;
+
+-- Safe bigint stat parser
+create or replace function public.safe_stat_bigint(raw_val text)
+returns bigint
+language plpgsql
+immutable
+as $$
+declare
+  cleaned text := trim(coalesce(raw_val, ''));
+  num_val numeric;
+begin
+  if cleaned = '' then
+    return 0;
+  end if;
+  if cleaned ~ '^-?[0-9]+(\.[0-9]+)?$' then
+    num_val := trunc(cleaned::numeric);
+    if num_val > 9000000000000000000::numeric then
+      return 9000000000000000000;
+    elsif num_val < -9000000000000000000::numeric then
+      return -9000000000000000000;
+    end if;
+    return num_val::bigint;
+  end if;
+  return 0;
+exception when others then
+  return 0;
+end;
+$$;
+
+-- 1. Update public leaderboard RPC to include email & squad for profile inspection
 drop function if exists public.get_public_leaderboard();
 create or replace function public.get_public_leaderboard()
 returns table (
@@ -30,10 +100,10 @@ set search_path = public
 as $$
   select
     p.id,
-    p.email,
+    coalesce(p.email, p.id::text),
     p.nickname,
     coalesce(p.coins, 0)::bigint,
-    p.equipped_character_id,
+    coalesce(p.equipped_character_id, ''),
     coalesce(cardinality(p.unlocked_characters), 0)::integer,
     public.safe_stat_bigint(p.stats->>'totalSolved'),
     public.safe_stat_bigint(p.stats->>'totalCorrect'),
@@ -58,7 +128,7 @@ as $$
   order by p.coins desc, p.nickname asc;
 $$;
 
--- 3. Public Player Profile RPC (inspect any student's squad, manager & owned cards)
+-- 2. Public Player Profile RPC (inspect any student's squad, manager & owned cards)
 create or replace function public.get_public_player_profile(p_identifier text)
 returns table (
   id uuid,
@@ -85,7 +155,7 @@ set search_path = public
 as $$
   select
     p.id,
-    p.email,
+    coalesce(p.email, p.id::text),
     p.nickname,
     coalesce(p.coins, 0)::bigint,
     coalesce(p.equipped_character_id, ''),
@@ -113,13 +183,13 @@ as $$
   from public.profiles p
   where p.role = 'student'
     and (
-      lower(p.email) = lower(trim(coalesce(p_identifier, '')))
+      lower(coalesce(p.email, '')) = lower(trim(coalesce(p_identifier, '')))
       or p.id::text = trim(coalesce(p_identifier, ''))
     )
   limit 1;
 $$;
 
--- 4. Friend Requests table
+-- 3. Friend Requests table
 create table if not exists public.friend_requests (
   id uuid primary key default gen_random_uuid(),
   sender_id uuid not null references public.profiles(id) on delete cascade,
@@ -146,7 +216,7 @@ create policy "Users can view their own friend requests"
   to authenticated
   using (auth.uid() = sender_id or auth.uid() = receiver_id);
 
--- 5. Two-Party Player Card Trades table
+-- 4. Two-Party Player Card Trades table
 create table if not exists public.card_trades (
   id uuid primary key default gen_random_uuid(),
   sender_id uuid not null references public.profiles(id) on delete cascade,
@@ -175,7 +245,7 @@ create policy "Users can view their own card trades"
   to authenticated
   using (auth.uid() = sender_id or auth.uid() = receiver_id);
 
--- 6. Helper function to normalize effective card counts jsonb for a profile
+-- 5. Helper function to normalize effective card counts jsonb for a profile
 create or replace function public.effective_card_counts(
   p_counts jsonb,
   p_unlocked text[]
@@ -209,7 +279,7 @@ begin
 end;
 $$;
 
--- 7. Get authenticated player's Inbox (Friend Requests + Card Trades)
+-- 6. Get authenticated player's Inbox (Friend Requests + Card Trades)
 create or replace function public.get_my_social_inbox()
 returns jsonb
 language plpgsql
@@ -278,7 +348,7 @@ begin
 end;
 $$;
 
--- 8. Send Friend Request RPC
+-- 7. Send Friend Request RPC
 create or replace function public.send_friend_request(p_receiver_identifier text)
 returns uuid
 language plpgsql
@@ -304,7 +374,7 @@ begin
   from public.profiles p
   where p.role = 'student'
     and (
-      lower(p.email) = lower(trim(coalesce(p_receiver_identifier, '')))
+      lower(coalesce(p.email, '')) = lower(trim(coalesce(p_receiver_identifier, '')))
       or p.id::text = trim(coalesce(p_receiver_identifier, ''))
     )
   limit 1;
@@ -340,8 +410,8 @@ begin
     receiver_id, receiver_email, receiver_nickname, receiver_avatar_id,
     status
   ) values (
-    v_sender.id, lower(v_sender.email), v_sender.nickname, coalesce(v_sender.equipped_character_id, ''),
-    v_receiver.id, lower(v_receiver.email), v_receiver.nickname, coalesce(v_receiver.equipped_character_id, ''),
+    v_sender.id, coalesce(lower(v_sender.email), v_sender.id::text), v_sender.nickname, coalesce(v_sender.equipped_character_id, ''),
+    v_receiver.id, coalesce(lower(v_receiver.email), v_receiver.id::text), v_receiver.nickname, coalesce(v_receiver.equipped_character_id, ''),
     'pending'
   )
   returning id into v_new_id;
@@ -350,7 +420,7 @@ begin
 end;
 $$;
 
--- 9. Respond to Friend Request RPC (Accept or Decline)
+-- 8. Respond to Friend Request RPC (Accept or Decline)
 create or replace function public.respond_friend_request(p_request_id uuid, p_accept boolean)
 returns void
 language plpgsql
@@ -377,7 +447,7 @@ begin
 end;
 $$;
 
--- 10. Propose Two-Party Card Trade RPC (Friends only)
+-- 9. Propose Two-Party Card Trade RPC (Friends only)
 create or replace function public.propose_card_trade(
   p_receiver_identifier text,
   p_offered_card_id text,
@@ -412,7 +482,7 @@ begin
   from public.profiles p
   where p.role = 'student'
     and (
-      lower(p.email) = lower(trim(coalesce(p_receiver_identifier, '')))
+      lower(coalesce(p.email, '')) = lower(trim(coalesce(p_receiver_identifier, '')))
       or p.id::text = trim(coalesce(p_receiver_identifier, ''))
     )
   limit 1;
@@ -445,8 +515,8 @@ begin
     receiver_id, receiver_email, receiver_nickname, receiver_avatar_id,
     offered_card_id, requested_card_id, status
   ) values (
-    v_sender.id, lower(v_sender.email), v_sender.nickname, coalesce(v_sender.equipped_character_id, ''),
-    v_receiver.id, lower(v_receiver.email), v_receiver.nickname, coalesce(v_receiver.equipped_character_id, ''),
+    v_sender.id, coalesce(lower(v_sender.email), v_sender.id::text), v_sender.nickname, coalesce(v_sender.equipped_character_id, ''),
+    v_receiver.id, coalesce(lower(v_receiver.email), v_receiver.id::text), v_receiver.nickname, coalesce(v_receiver.equipped_character_id, ''),
     p_offered_card_id, p_requested_card_id, 'pending'
   )
   returning id into v_new_id;
@@ -455,7 +525,7 @@ begin
 end;
 $$;
 
--- 11. Respond to Card Trade RPC (Atomic two-party swap when accepted)
+-- 10. Respond to Card Trade RPC (Atomic two-party swap when accepted)
 create or replace function public.respond_card_trade(p_trade_id uuid, p_accept boolean)
 returns void
 language plpgsql
@@ -610,7 +680,7 @@ begin
 end;
 $$;
 
--- 12. Cancel pending Trade Offer RPC (Sender only)
+-- 11. Cancel pending Trade Offer RPC (Sender only)
 create or replace function public.cancel_card_trade(p_trade_id uuid)
 returns void
 language plpgsql
@@ -655,7 +725,6 @@ grant execute on function public.respond_card_trade(uuid, boolean) to authentica
 revoke all on function public.cancel_card_trade(uuid) from public;
 grant execute on function public.cancel_card_trade(uuid) to authenticated;
 
--- Enable realtime updates on friend_requests & card_trades if publication exists
 do $$
 begin
   alter publication supabase_realtime add table public.friend_requests;

@@ -1512,14 +1512,14 @@ const RAW_CHARACTERS: (CharacterItem & { robloxConfig?: any })[] = [
     stats: { speed: 94, power: 93, focus: 96 }
   },
 
-  // === 5 PURCHASABLE MANAGERS (Ordered Expensive -> Cheap, Medium Prices) ===
+  // === 5 PURCHASABLE MANAGERS (Ordered Expensive -> Cheap) ===
   {
     id: 'manager-guardiola',
     name: 'Pep Guardiola',
     title: 'Tiki-Taka Mastermind • Head Coach',
     category: 'manager',
     tier: 'Legendary',
-    price: 18000,
+    price: 45000,
     primaryColor: '#0ea5e9',
     secondaryColor: '#0f172a',
     accentColor: '#fbbf24',
@@ -1538,7 +1538,7 @@ const RAW_CHARACTERS: (CharacterItem & { robloxConfig?: any })[] = [
     title: 'Champions League King • Head Coach',
     category: 'manager',
     tier: 'Legendary',
-    price: 15000,
+    price: 38000,
     primaryColor: '#1e3a8a',
     secondaryColor: '#ffffff',
     accentColor: '#fbbf24',
@@ -1557,7 +1557,7 @@ const RAW_CHARACTERS: (CharacterItem & { robloxConfig?: any })[] = [
     title: 'Heavy Metal Gegenpress • Head Coach',
     category: 'manager',
     tier: 'Epic',
-    price: 12000,
+    price: 30000,
     primaryColor: '#dc2626',
     secondaryColor: '#171717',
     accentColor: '#fbbf24',
@@ -1574,7 +1574,7 @@ const RAW_CHARACTERS: (CharacterItem & { robloxConfig?: any })[] = [
     title: 'The Special One • Head Coach',
     category: 'manager',
     tier: 'Epic',
-    price: 9500,
+    price: 24000,
     primaryColor: '#171717',
     secondaryColor: '#334155',
     accentColor: '#fbbf24',
@@ -1591,7 +1591,7 @@ const RAW_CHARACTERS: (CharacterItem & { robloxConfig?: any })[] = [
     title: 'Invincible Maestro • Head Coach',
     category: 'manager',
     tier: 'Pro',
-    price: 7500,
+    price: 18000,
     primaryColor: '#18181b',
     secondaryColor: '#dc2626',
     accentColor: '#fbbf24',
@@ -1610,12 +1610,12 @@ export const getPlayerPhotoUrl = (char?: { id: string; photoUrl?: string } | nul
 };
 
 const RAISED_PLAYER_PRICES: Record<string, number> = {
-  // Managers (medium prices, expensive to cheap)
-  'manager-guardiola': 18000,
-  'manager-ancelotti': 15000,
-  'manager-klopp': 12000,
-  'manager-mourinho': 9500,
-  'manager-alonso': 7500,
+  // Managers (raised medium-high prices, expensive to cheap)
+  'manager-guardiola': 45000,
+  'manager-ancelotti': 38000,
+  'manager-klopp': 30000,
+  'manager-mourinho': 24000,
+  'manager-alonso': 18000,
 
   // Tier 1: Rising & Defensive Stars (8,000 - 14,000)
   'saliba-2': 8000,

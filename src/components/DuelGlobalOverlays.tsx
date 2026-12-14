@@ -114,7 +114,7 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-neutral-950/90 backdrop-blur-xs overflow-y-auto p-3 sm:p-6 flex items-center justify-center">
+    <div className="fixed inset-0 z-50 bg-neutral-950/90 overflow-y-auto p-3 sm:p-6 flex items-center justify-center">
       <div className="w-full max-w-2xl space-y-4 my-auto">
         {/* Live VS Banner */}
         <div className="bg-neutral-900 border-3 border-amber-400 rounded-3xl p-4 text-white shadow-[0_10px_0_0_#000000]">

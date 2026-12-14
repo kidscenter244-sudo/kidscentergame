@@ -12,7 +12,7 @@ interface CinematicIntroSplashProps {
 }
 
 export const CinematicIntroSplash: React.FC<CinematicIntroSplashProps> = ({ onComplete }) => {
-  const [secondsLeft, setSecondsLeft] = useState(5);
+  const [secondsLeft, setSecondsLeft] = useState(2);
   const { user } = useAuth();
   const { t } = useLanguage();
   // Display the student's own equipped player!
@@ -43,7 +43,7 @@ export const CinematicIntroSplash: React.FC<CinematicIntroSplashProps> = ({ onCo
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-neutral-950 flex items-center justify-center p-4 sm:p-8 overflow-hidden select-none animate-in fade-in duration-300"
+      className="fixed inset-0 z-50 bg-neutral-950 flex items-center justify-center p-4 sm:p-8 overflow-hidden select-none"
       style={{
         backgroundImage: 'radial-gradient(circle at 50% 0%, rgba(245, 158, 11, 0.14) 0%, transparent 55%)'
       }}
@@ -51,11 +51,11 @@ export const CinematicIntroSplash: React.FC<CinematicIntroSplashProps> = ({ onCo
 
       {/* Main Clean Card (Simple & Minimal) */}
       <div className="w-full max-w-4xl bg-neutral-900 border-2 sm:border-3 border-neutral-800 rounded-3xl p-6 sm:p-10 shadow-[0_16px_40px_rgba(0,0,0,0.8)] relative z-10 overflow-hidden">
-        {/* Subtle Top 5s Progress Bar */}
+        {/* Subtle Top 2s Progress Bar */}
         <div className="absolute top-0 left-0 right-0 h-1.5 bg-neutral-800">
           <div
             className="h-full bg-amber-400 transition-all duration-1000 ease-linear"
-            style={{ width: `${((5 - secondsLeft) / 5) * 100}%` }}
+            style={{ width: `${((2 - secondsLeft) / 2) * 100}%` }}
           />
         </div>
 

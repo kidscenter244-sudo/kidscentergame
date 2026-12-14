@@ -218,8 +218,10 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     void refreshSocialInbox();
     const timer = window.setInterval(() => {
-      void refreshSocialInbox();
-    }, 8000);
+      if (document.visibilityState === 'visible') {
+        void refreshSocialInbox();
+      }
+    }, 15000);
 
     const handleStorage = (ev: StorageEvent) => {
       if (

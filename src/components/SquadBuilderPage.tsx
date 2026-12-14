@@ -490,6 +490,8 @@ export const SquadBuilderPage: React.FC<SquadBuilderPageProps> = ({ onGoToLocker
                           <img
                             src={getPlayerPhotoUrl(player)}
                             alt={player.name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-10 h-11 rounded-xl object-cover object-top border border-neutral-900 shrink-0"
                           />
                           <div className="min-w-0">

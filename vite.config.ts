@@ -11,6 +11,21 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    build: {
+      target: 'es2020',
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules')) {
+              if (id.includes('/react/') || id.includes('/react-dom/')) return 'vendor-react';
+              if (id.includes('@supabase/')) return 'vendor-supabase';
+              if (id.includes('lucide-react')) return 'vendor-icons';
+              if (id.includes('/three/')) return 'vendor-three';
+            }
+          }
+        }
+      }
+    },
     server: {
       host: '0.0.0.0',
       port: 3000,

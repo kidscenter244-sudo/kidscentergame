@@ -143,7 +143,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
       onClick={onClose}
     >
       <div
@@ -476,6 +476,8 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                           <img
                             src={getPlayerPhotoUrl(c)}
                             alt={c.name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-20 object-cover object-top"
                           />
                           {cnt > 1 && (
