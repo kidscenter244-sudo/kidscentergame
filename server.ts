@@ -48,6 +48,162 @@ interface ActiveMatch {
 }
 
 const HISTORY_FILE = '/tmp/kids_center_duel_history.json';
+const SOCIAL_FILE = '/tmp/kids_center_social.json';
+
+interface ServerFriendRequest {
+  id: string;
+  senderUid?: string;
+  senderEmail: string;
+  senderNickname: string;
+  senderAvatarId: string;
+  receiverUid?: string;
+  receiverEmail: string;
+  receiverNickname: string;
+  receiverAvatarId: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
+  updatedAt?: string;
+}
+
+interface ServerCardTrade {
+  id: string;
+  senderUid?: string;
+  senderEmail: string;
+  senderNickname: string;
+  senderAvatarId: string;
+  receiverUid?: string;
+  receiverEmail: string;
+  receiverNickname: string;
+  receiverAvatarId: string;
+  offeredCardId: string;
+  requestedCardId: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
+  createdAt: string;
+  updatedAt?: string;
+}
+
+interface ServerTradeSettlement {
+  tradeId: string;
+  targetUid?: string;
+  targetEmail: string;
+  removeCardId: string;
+  addCardId: string;
+  createdAt: string;
+}
+
+interface ServerSocialStore {
+  friendRequests: ServerFriendRequest[];
+  cardTrades: ServerCardTrade[];
+  pendingSettlements: ServerTradeSettlement[];
+  identityMap: Record<string, { uid?: string; email?: string; nickname?: string; avatarId?: string }>;
+}
+
+function loadSocialStore(): ServerSocialStore {
+  try {
+    if (fs.existsSync(SOCIAL_FILE)) {
+      const raw = fs.readFileSync(SOCIAL_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      return {
+        friendRequests: Array.isArray(parsed?.friendRequests) ? parsed.friendRequests : [],
+        cardTrades: Array.isArray(parsed?.cardTrades) ? parsed.cardTrades : [],
+        pendingSettlements: Array.isArray(parsed?.pendingSettlements) ? parsed.pendingSettlements : [],
+        identityMap: parsed?.identityMap && typeof parsed.identityMap === 'object' ? parsed.identityMap : {}
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { friendRequests: [], cardTrades: [], pendingSettlements: [], identityMap: {} };
+}
+
+function saveSocialStore(store: ServerSocialStore) {
+  try {
+    fs.writeFileSync(SOCIAL_FILE, JSON.stringify(store), 'utf-8');
+  } catch {
+    // ignore
+  }
+}
+
+const normStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+const normLower = (v: unknown): string => normStr(v).toLowerCase();
+
+function matchesParty(
+  recEmail: string | undefined,
+  recUid: string | undefined,
+  callerEmail: string,
+  callerUid: string
+): boolean {
+  const re = normLower(recEmail);
+  const ru = normLower(recUid);
+  const ce = normLower(callerEmail);
+  const cu = normLower(callerUid);
+  if (ce && (re === ce || ru === ce)) return true;
+  if (cu && (ru === cu || re === cu)) return true;
+  return false;
+}
+
+function recordIdentity(
+  store: ServerSocialStore,
+  email: string,
+  uid: string,
+  nickname?: string,
+  avatarId?: string
+): boolean {
+  let dirty = false;
+  const ce = normLower(email);
+  const cu = normLower(uid);
+  if (!ce && !cu) return false;
+  const entry = {
+    uid: cu || store.identityMap[ce]?.uid || '',
+    email: ce || store.identityMap[cu]?.email || '',
+    nickname: normStr(nickname) || store.identityMap[ce]?.nickname || store.identityMap[cu]?.nickname || '',
+    avatarId: normStr(avatarId) || store.identityMap[ce]?.avatarId || store.identityMap[cu]?.avatarId || ''
+  };
+  if (ce) {
+    store.identityMap[ce] = entry;
+  }
+  if (cu) {
+    store.identityMap[cu] = entry;
+  }
+  // Backfill missing emails/uids on stored social records
+  for (const r of store.friendRequests) {
+    if (matchesParty(r.senderEmail, r.senderUid, ce, cu)) {
+      if (ce && (!r.senderEmail || r.senderEmail === cu)) { r.senderEmail = ce; dirty = true; }
+      if (cu && !r.senderUid) { r.senderUid = cu; dirty = true; }
+      if (entry.nickname && r.senderNickname !== entry.nickname) { r.senderNickname = entry.nickname; dirty = true; }
+      if (entry.avatarId && r.senderAvatarId !== entry.avatarId) { r.senderAvatarId = entry.avatarId; dirty = true; }
+    }
+    if (matchesParty(r.receiverEmail, r.receiverUid, ce, cu)) {
+      if (ce && (!r.receiverEmail || r.receiverEmail === cu)) { r.receiverEmail = ce; dirty = true; }
+      if (cu && !r.receiverUid) { r.receiverUid = cu; dirty = true; }
+      if (entry.nickname && r.receiverNickname !== entry.nickname) { r.receiverNickname = entry.nickname; dirty = true; }
+      if (entry.avatarId && r.receiverAvatarId !== entry.avatarId) { r.receiverAvatarId = entry.avatarId; dirty = true; }
+    }
+  }
+  for (const tr of store.cardTrades) {
+    if (matchesParty(tr.senderEmail, tr.senderUid, ce, cu)) {
+      if (ce && (!tr.senderEmail || tr.senderEmail === cu)) { tr.senderEmail = ce; dirty = true; }
+      if (cu && !tr.senderUid) { tr.senderUid = cu; dirty = true; }
+      if (entry.nickname && tr.senderNickname !== entry.nickname) { tr.senderNickname = entry.nickname; dirty = true; }
+      if (entry.avatarId && tr.senderAvatarId !== entry.avatarId) { tr.senderAvatarId = entry.avatarId; dirty = true; }
+    }
+    if (matchesParty(tr.receiverEmail, tr.receiverUid, ce, cu)) {
+      if (ce && (!tr.receiverEmail || tr.receiverEmail === cu)) { tr.receiverEmail = ce; dirty = true; }
+      if (cu && !tr.receiverUid) { tr.receiverUid = cu; dirty = true; }
+      if (entry.nickname && tr.receiverNickname !== entry.nickname) { tr.receiverNickname = entry.nickname; dirty = true; }
+      if (entry.avatarId && tr.receiverAvatarId !== entry.avatarId) { tr.receiverAvatarId = entry.avatarId; dirty = true; }
+    }
+  }
+  for (const s of store.pendingSettlements) {
+    if (matchesParty(s.targetEmail, s.targetUid, ce, cu)) {
+      if (ce && (!s.targetEmail || s.targetEmail === cu)) { s.targetEmail = ce; dirty = true; }
+      if (cu && !s.targetUid) { s.targetUid = cu; dirty = true; }
+    }
+  }
+  return dirty;
+}
+
+const socialStore: ServerSocialStore = loadSocialStore();
 
 function loadInitialHistory(): DuelMatchRecord[] {
   try {
@@ -527,12 +683,323 @@ async function startServer() {
     });
   });
 
+  app.use(express.json({ limit: '1mb' }));
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, onlineCount: onlinePlayers.size });
   });
 
   app.get('/api/duels/history', (_req, res) => {
     res.json({ matches: matchHistory });
+  });
+
+  app.get('/api/social/inbox', (req, res) => {
+    const email = normLower(req.query.email);
+    const uid = normLower(req.query.uid);
+    const nickname = normStr(req.query.nickname);
+    const avatarId = normStr(req.query.avatarId);
+    if (!email && !uid) {
+      res.status(400).json({ ok: false, message: 'Missing user identity' });
+      return;
+    }
+
+    if (recordIdentity(socialStore, email, uid, nickname, avatarId)) {
+      saveSocialStore(socialStore);
+    }
+
+    const friend_requests = socialStore.friendRequests.filter(
+      (r) =>
+        matchesParty(r.senderEmail, r.senderUid, email, uid) ||
+        matchesParty(r.receiverEmail, r.receiverUid, email, uid)
+    );
+    const card_trades = socialStore.cardTrades.filter(
+      (tr) =>
+        matchesParty(tr.senderEmail, tr.senderUid, email, uid) ||
+        matchesParty(tr.receiverEmail, tr.receiverUid, email, uid)
+    );
+    const pending_settlements = socialStore.pendingSettlements.filter((s) =>
+      matchesParty(s.targetEmail, s.targetUid, email, uid)
+    );
+
+    res.json({ ok: true, friend_requests, card_trades, pending_settlements });
+  });
+
+  app.post('/api/social/friend-request', (req, res) => {
+    const senderEmail = normLower(req.body?.senderEmail);
+    const senderUid = normLower(req.body?.senderUid);
+    const senderNickname = normStr(req.body?.senderNickname) || senderEmail.split('@')[0] || 'Player';
+    const senderAvatarId = normStr(req.body?.senderAvatarId);
+
+    const rawTargetEmail = normLower(req.body?.receiverEmail);
+    const rawTargetUid = normLower(req.body?.receiverUid);
+    const targetKey = rawTargetEmail || rawTargetUid;
+
+    if ((!senderEmail && !senderUid) || !targetKey) {
+      res.status(400).json({ ok: false, message: 'Missing sender or target identifier.' });
+      return;
+    }
+    if (matchesParty(rawTargetEmail, rawTargetUid, senderEmail, senderUid)) {
+      res.json({ ok: false, message: 'Cannot add yourself as a friend.' });
+      return;
+    }
+
+    const knownTarget =
+      (rawTargetEmail ? socialStore.identityMap[rawTargetEmail] : undefined) ||
+      (rawTargetUid ? socialStore.identityMap[rawTargetUid] : undefined);
+
+    const receiverEmail = normLower(rawTargetEmail || knownTarget?.email || rawTargetUid);
+    const receiverUid = normLower(rawTargetUid || knownTarget?.uid);
+    const receiverNickname =
+      normStr(req.body?.receiverNickname) ||
+      knownTarget?.nickname ||
+      (receiverEmail.includes('@') ? receiverEmail.split('@')[0] : 'Player');
+    const receiverAvatarId = normStr(req.body?.receiverAvatarId) || knownTarget?.avatarId || '';
+
+    recordIdentity(socialStore, senderEmail, senderUid, senderNickname, senderAvatarId);
+
+    const betweenPair = (r: ServerFriendRequest) => {
+      const aToB =
+        matchesParty(r.senderEmail, r.senderUid, senderEmail, senderUid) &&
+        matchesParty(r.receiverEmail, r.receiverUid, receiverEmail, receiverUid);
+      const bToA =
+        matchesParty(r.senderEmail, r.senderUid, receiverEmail, receiverUid) &&
+        matchesParty(r.receiverEmail, r.receiverUid, senderEmail, senderUid);
+      return aToB || bToA;
+    };
+
+    const alreadyFriends = socialStore.friendRequests.some((r) => r.status === 'accepted' && betweenPair(r));
+    if (alreadyFriends) {
+      res.json({ ok: false, message: 'You are already friends!' });
+      return;
+    }
+
+    const existingPending = socialStore.friendRequests.find((r) => r.status === 'pending' && betweenPair(r));
+    if (existingPending) {
+      if (matchesParty(existingPending.receiverEmail, existingPending.receiverUid, senderEmail, senderUid)) {
+        res.json({ ok: false, message: 'This player already sent you a friend request! Check your Inbox.' });
+      } else {
+        res.json({ ok: false, message: 'Friend request already sent.' });
+      }
+      return;
+    }
+
+    const newReq: ServerFriendRequest = {
+      id: `fr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      senderUid: senderUid || undefined,
+      senderEmail: senderEmail || senderUid,
+      senderNickname,
+      senderAvatarId,
+      receiverUid: receiverUid || undefined,
+      receiverEmail: receiverEmail || receiverUid,
+      receiverNickname,
+      receiverAvatarId,
+      status: 'pending',
+      createdAt: new Date().toISOString()
+    };
+
+    socialStore.friendRequests.unshift(newReq);
+    saveSocialStore(socialStore);
+    res.json({ ok: true, message: 'Friend request sent!', request: newReq });
+  });
+
+  app.post('/api/social/friend-respond', (req, res) => {
+    const requestId = normStr(req.body?.requestId);
+    const accept = Boolean(req.body?.accept);
+    const callerEmail = normLower(req.body?.email);
+    const callerUid = normLower(req.body?.uid);
+    const callerNickname = normStr(req.body?.nickname);
+    const callerAvatarId = normStr(req.body?.avatarId);
+
+    const found = socialStore.friendRequests.find((r) => r.id === requestId);
+    if (!found) {
+      res.json({ ok: false, message: 'Friend request not found.' });
+      return;
+    }
+    if (!matchesParty(found.receiverEmail, found.receiverUid, callerEmail, callerUid)) {
+      res.json({ ok: false, message: 'Not authorized to respond to this request.' });
+      return;
+    }
+    if (found.status !== 'pending') {
+      res.json({ ok: false, message: 'Friend request already handled.' });
+      return;
+    }
+
+    found.status = accept ? 'accepted' : 'declined';
+    found.updatedAt = new Date().toISOString();
+    if (callerEmail) found.receiverEmail = callerEmail;
+    if (callerUid) found.receiverUid = callerUid;
+    if (callerNickname) found.receiverNickname = callerNickname;
+    if (callerAvatarId) found.receiverAvatarId = callerAvatarId;
+
+    recordIdentity(socialStore, callerEmail, callerUid, callerNickname, callerAvatarId);
+    saveSocialStore(socialStore);
+    res.json({
+      ok: true,
+      message: accept ? 'Friend request accepted!' : 'Friend request declined.',
+      request: found
+    });
+  });
+
+  app.post('/api/social/trade-propose', (req, res) => {
+    const senderEmail = normLower(req.body?.senderEmail);
+    const senderUid = normLower(req.body?.senderUid);
+    const senderNickname = normStr(req.body?.senderNickname) || senderEmail.split('@')[0] || 'Player';
+    const senderAvatarId = normStr(req.body?.senderAvatarId);
+
+    const rawRecEmail = normLower(req.body?.receiverEmail);
+    const rawRecUid = normLower(req.body?.receiverUid);
+    const offeredCardId = normStr(req.body?.offeredCardId);
+    const requestedCardId = normStr(req.body?.requestedCardId);
+
+    if ((!senderEmail && !senderUid) || (!rawRecEmail && !rawRecUid) || !offeredCardId || !requestedCardId) {
+      res.status(400).json({ ok: false, message: 'Missing trade parameters.' });
+      return;
+    }
+    if (offeredCardId === requestedCardId) {
+      res.json({ ok: false, message: 'Choose two different cards to trade.' });
+      return;
+    }
+
+    const knownRec =
+      (rawRecEmail ? socialStore.identityMap[rawRecEmail] : undefined) ||
+      (rawRecUid ? socialStore.identityMap[rawRecUid] : undefined);
+    const receiverEmail = normLower(rawRecEmail || knownRec?.email || rawRecUid);
+    const receiverUid = normLower(rawRecUid || knownRec?.uid);
+    const receiverNickname =
+      normStr(req.body?.receiverNickname) ||
+      knownRec?.nickname ||
+      (receiverEmail.includes('@') ? receiverEmail.split('@')[0] : 'Player');
+    const receiverAvatarId = normStr(req.body?.receiverAvatarId) || knownRec?.avatarId || '';
+
+    const areFriends = socialStore.friendRequests.some(
+      (r) =>
+        r.status === 'accepted' &&
+        ((matchesParty(r.senderEmail, r.senderUid, senderEmail, senderUid) &&
+          matchesParty(r.receiverEmail, r.receiverUid, receiverEmail, receiverUid)) ||
+          (matchesParty(r.senderEmail, r.senderUid, receiverEmail, receiverUid) &&
+            matchesParty(r.receiverEmail, r.receiverUid, senderEmail, senderUid)))
+    );
+    if (!areFriends) {
+      res.json({ ok: false, message: 'You must be friends before proposing a player trade.' });
+      return;
+    }
+
+    const dup = socialStore.cardTrades.some(
+      (tr) =>
+        tr.status === 'pending' &&
+        matchesParty(tr.senderEmail, tr.senderUid, senderEmail, senderUid) &&
+        matchesParty(tr.receiverEmail, tr.receiverUid, receiverEmail, receiverUid) &&
+        tr.offeredCardId === offeredCardId &&
+        tr.requestedCardId === requestedCardId
+    );
+    if (dup) {
+      res.json({ ok: false, message: 'This exact trade offer is already pending.' });
+      return;
+    }
+
+    const trade: ServerCardTrade = {
+      id: `tr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      senderUid: senderUid || undefined,
+      senderEmail: senderEmail || senderUid,
+      senderNickname,
+      senderAvatarId,
+      receiverUid: receiverUid || undefined,
+      receiverEmail: receiverEmail || receiverUid,
+      receiverNickname,
+      receiverAvatarId,
+      offeredCardId,
+      requestedCardId,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    socialStore.cardTrades.unshift(trade);
+    saveSocialStore(socialStore);
+    res.json({ ok: true, message: 'Trade offer sent! Waiting for your friend to accept.', trade });
+  });
+
+  app.post('/api/social/trade-respond', (req, res) => {
+    const tradeId = normStr(req.body?.tradeId);
+    const accept = Boolean(req.body?.accept);
+    const callerEmail = normLower(req.body?.email);
+    const callerUid = normLower(req.body?.uid);
+    const callerNickname = normStr(req.body?.nickname);
+    const callerAvatarId = normStr(req.body?.avatarId);
+
+    const trade = socialStore.cardTrades.find((tr) => tr.id === tradeId);
+    if (!trade || trade.status !== 'pending') {
+      res.json({ ok: false, message: 'Trade offer not found or already closed.' });
+      return;
+    }
+    if (!matchesParty(trade.receiverEmail, trade.receiverUid, callerEmail, callerUid)) {
+      res.json({ ok: false, message: 'Not authorized to respond to this trade.' });
+      return;
+    }
+
+    trade.status = accept ? 'accepted' : 'declined';
+    trade.updatedAt = new Date().toISOString();
+    if (callerEmail) trade.receiverEmail = callerEmail;
+    if (callerUid) trade.receiverUid = callerUid;
+    if (callerNickname) trade.receiverNickname = callerNickname;
+    if (callerAvatarId) trade.receiverAvatarId = callerAvatarId;
+
+    if (accept) {
+      socialStore.pendingSettlements.push({
+        tradeId: trade.id,
+        targetUid: trade.senderUid,
+        targetEmail: trade.senderEmail,
+        removeCardId: trade.offeredCardId,
+        addCardId: trade.requestedCardId,
+        createdAt: new Date().toISOString()
+      });
+    }
+
+    saveSocialStore(socialStore);
+    res.json({
+      ok: true,
+      message: accept ? 'Trade completed! Players swapped between both accounts.' : 'Trade offer declined.',
+      trade
+    });
+  });
+
+  app.post('/api/social/trade-cancel', (req, res) => {
+    const tradeId = normStr(req.body?.tradeId);
+    const callerEmail = normLower(req.body?.email);
+    const callerUid = normLower(req.body?.uid);
+
+    const trade = socialStore.cardTrades.find((tr) => tr.id === tradeId);
+    if (!trade || trade.status !== 'pending') {
+      res.json({ ok: false, message: 'Trade offer not found or already closed.' });
+      return;
+    }
+    if (!matchesParty(trade.senderEmail, trade.senderUid, callerEmail, callerUid)) {
+      res.json({ ok: false, message: 'Not authorized to cancel this trade.' });
+      return;
+    }
+
+    trade.status = 'cancelled';
+    trade.updatedAt = new Date().toISOString();
+    saveSocialStore(socialStore);
+    res.json({ ok: true, message: 'Trade offer cancelled.' });
+  });
+
+  app.post('/api/social/settlement-ack', (req, res) => {
+    const tradeId = normStr(req.body?.tradeId);
+    const callerEmail = normLower(req.body?.email);
+    const callerUid = normLower(req.body?.uid);
+    if (!tradeId) {
+      res.json({ ok: true });
+      return;
+    }
+    const prevLen = socialStore.pendingSettlements.length;
+    socialStore.pendingSettlements = socialStore.pendingSettlements.filter(
+      (s) => !(s.tradeId === tradeId && matchesParty(s.targetEmail, s.targetUid, callerEmail, callerUid))
+    );
+    if (socialStore.pendingSettlements.length !== prevLen) {
+      saveSocialStore(socialStore);
+    }
+    res.json({ ok: true });
   });
 
   if (!isProd) {

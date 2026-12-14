@@ -170,9 +170,11 @@ export interface PublicPlayerProfile {
 
 export interface FriendRequestRecord {
   id: string;
+  senderId?: string;
   senderEmail: string;
   senderNickname: string;
   senderAvatarId: string;
+  receiverId?: string;
   receiverEmail: string;
   receiverNickname: string;
   receiverAvatarId: string;
@@ -182,9 +184,11 @@ export interface FriendRequestRecord {
 
 export interface CardTradeRecord {
   id: string;
+  senderId?: string;
   senderEmail: string;
   senderNickname: string;
   senderAvatarId: string;
+  receiverId?: string;
   receiverEmail: string;
   receiverNickname: string;
   receiverAvatarId: string;

@@ -22,7 +22,7 @@ interface FriendsInboxPageProps {
 }
 
 export const FriendsInboxPage: React.FC<FriendsInboxPageProps> = ({ onViewProfile }) => {
-  const { user, studentRoster } = useAuth();
+  const { user, authUserId, studentRoster } = useAuth();
   const {
     incomingFriendRequests,
     outgoingFriendRequests,
@@ -45,13 +45,18 @@ export const FriendsInboxPage: React.FC<FriendsInboxPageProps> = ({ onViewProfil
   const [bannerMsg, setBannerMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const myEmail = (user?.email || '').trim().toLowerCase();
+  const myUid = (authUserId || '').trim().toLowerCase();
 
   const discoverPlayers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return studentRoster
-      .filter((s) => (s.email || '').toLowerCase() !== myEmail)
+      .filter(
+        (s) =>
+          (s.email || '').toLowerCase() !== myEmail &&
+          (!myUid || s.id.toLowerCase() !== myUid)
+      )
       .filter((s) => !q || s.name.toLowerCase().includes(q) || (s.email || '').toLowerCase().includes(q));
-  }, [studentRoster, myEmail, searchTerm]);
+  }, [studentRoster, myEmail, myUid, searchTerm]);
 
   const handleRespondRequest = async (id: string, accept: boolean) => {
     sounds.playKeyClick();

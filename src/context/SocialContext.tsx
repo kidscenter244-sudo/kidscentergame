@@ -102,18 +102,168 @@ const toPublicProfileFromLocal = (emailKey: string, profile: UserAccount): Publi
   };
 };
 
+const isMissingSupabaseSocialError = (err: unknown): boolean => {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string; details?: string; hint?: string };
+  const code = String(e.code || '').toUpperCase();
+  const msg = `${e.message || ''} ${e.details || ''} ${e.hint || ''}`.toLowerCase();
+  return (
+    code === 'PGRST202' ||
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    code === '42883' ||
+    msg.includes('schema cache') ||
+    msg.includes('could not find') ||
+    msg.includes('does not exist')
+  );
+};
+
+const isUuidLike = (val: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(val.trim());
+
+const mapRawFriendRequest = (r: any): FriendRequestRecord => ({
+  id: String(r.id),
+  senderId: r.sender_id || r.senderUid ? String(r.sender_id || r.senderUid).toLowerCase() : undefined,
+  senderEmail: String(r.sender_email || r.senderEmail || '').toLowerCase(),
+  senderNickname: String(r.sender_nickname || r.senderNickname || r.sender_email || r.senderEmail || 'Player'),
+  senderAvatarId: String(r.sender_avatar_id || r.senderAvatarId || ''),
+  receiverId: r.receiver_id || r.receiverUid ? String(r.receiver_id || r.receiverUid).toLowerCase() : undefined,
+  receiverEmail: String(r.receiver_email || r.receiverEmail || '').toLowerCase(),
+  receiverNickname: String(r.receiver_nickname || r.receiverNickname || r.receiver_email || r.receiverEmail || 'Player'),
+  receiverAvatarId: String(r.receiver_avatar_id || r.receiverAvatarId || ''),
+  status: (r.status || 'pending') as FriendRequestRecord['status'],
+  createdAt: String(r.created_at || r.createdAt || new Date().toISOString())
+});
+
+const mapRawCardTrade = (tr: any): CardTradeRecord => ({
+  id: String(tr.id),
+  senderId: tr.sender_id || tr.senderUid ? String(tr.sender_id || tr.senderUid).toLowerCase() : undefined,
+  senderEmail: String(tr.sender_email || tr.senderEmail || '').toLowerCase(),
+  senderNickname: String(tr.sender_nickname || tr.senderNickname || tr.sender_email || tr.senderEmail || 'Player'),
+  senderAvatarId: String(tr.sender_avatar_id || tr.senderAvatarId || ''),
+  receiverId: tr.receiver_id || tr.receiverUid ? String(tr.receiver_id || tr.receiverUid).toLowerCase() : undefined,
+  receiverEmail: String(tr.receiver_email || tr.receiverEmail || '').toLowerCase(),
+  receiverNickname: String(tr.receiver_nickname || tr.receiverNickname || tr.receiver_email || tr.receiverEmail || 'Player'),
+  receiverAvatarId: String(tr.receiver_avatar_id || tr.receiverAvatarId || ''),
+  offeredCardId: String(tr.offered_card_id || tr.offeredCardId || ''),
+  requestedCardId: String(tr.requested_card_id || tr.requestedCardId || ''),
+  status: (tr.status || 'pending') as CardTradeRecord['status'],
+  createdAt: String(tr.created_at || tr.createdAt || new Date().toISOString()),
+  updatedAt: tr.updated_at || tr.updatedAt ? String(tr.updated_at || tr.updatedAt) : undefined
+});
+
 const SocialContext = createContext<SocialContextType | undefined>(undefined);
 
 export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, studentRoster, reloadProfile } = useAuth();
+  const { user, authUserId, studentRoster, reloadProfile, applyCardTradeSettlement } = useAuth();
   const [friendRequests, setFriendRequests] = useState<FriendRequestRecord[]>([]);
   const [cardTrades, setCardTrades] = useState<CardTradeRecord[]>([]);
   const syncedAcceptedTradeIdsRef = useRef<Set<string>>(new Set());
+  const useServerSocialRef = useRef<boolean>(false);
 
   const myEmail = (user?.email || '').trim().toLowerCase();
+  const myUid = (authUserId || '').trim().toLowerCase();
+
+  const isMe = useCallback(
+    (emailVal?: string, idVal?: string) => {
+      const e = (emailVal || '').trim().toLowerCase();
+      const id = (idVal || '').trim().toLowerCase();
+      if (myEmail && (e === myEmail || id === myEmail)) return true;
+      if (myUid && (id === myUid || e === myUid)) return true;
+      return false;
+    },
+    [myEmail, myUid]
+  );
+
+  const resolveTargetDetails = useCallback(
+    (identifier: string, fallbackNickname?: string, fallbackAvatarId?: string) => {
+      const clean = identifier.trim();
+      const lower = clean.toLowerCase();
+      const rosterMatch = studentRoster.find(
+        (r) => r.email.toLowerCase() === lower || r.id.toLowerCase() === lower
+      );
+      const email =
+        rosterMatch?.email?.trim().toLowerCase() || (lower.includes('@') ? lower : '');
+      const uid =
+        rosterMatch && isUuidLike(rosterMatch.id)
+          ? rosterMatch.id.toLowerCase()
+          : isUuidLike(lower)
+          ? lower
+          : '';
+      const nickname =
+        rosterMatch?.name || fallbackNickname || (email ? email.split('@')[0] : 'Player');
+      const avatarId = rosterMatch?.equippedCharacterId || fallbackAvatarId || '';
+      return { email, uid, nickname, avatarId };
+    },
+    [studentRoster]
+  );
+
+  const matchesIdentifier = useCallback(
+    (emailVal: string | undefined, idVal: string | undefined, targetIdentifier: string) => {
+      const lower = targetIdentifier.trim().toLowerCase();
+      if (!lower) return false;
+      const e = (emailVal || '').trim().toLowerCase();
+      const id = (idVal || '').trim().toLowerCase();
+      if (e === lower || id === lower) return true;
+      const resolved = resolveTargetDetails(lower);
+      if (resolved.email && (e === resolved.email || id === resolved.email)) return true;
+      if (resolved.uid && (id === resolved.uid || e === resolved.uid)) return true;
+      return false;
+    },
+    [resolveTargetDetails]
+  );
+
+  const settleServerPendingTrades = useCallback(
+    (settlements: Array<{ tradeId: string; removeCardId: string; addCardId: string }>) => {
+      if (!myEmail || !Array.isArray(settlements) || settlements.length === 0) return;
+      const settledKey = `kids_center_settled_trades_${myEmail}`;
+      const existingList = readLocalJson<string[]>(settledKey, []);
+      const settledSet = new Set(existingList);
+      let updated = false;
+
+      for (const s of settlements) {
+        if (!s?.tradeId) continue;
+        if (!settledSet.has(s.tradeId)) {
+          applyCardTradeSettlement(s.removeCardId, s.addCardId);
+          settledSet.add(s.tradeId);
+          updated = true;
+        }
+        void fetch('/api/social/settlement-ack', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tradeId: s.tradeId, email: myEmail, uid: myUid })
+        }).catch(() => undefined);
+      }
+
+      if (updated) {
+        writeLocalJson(settledKey, Array.from(settledSet).slice(-100));
+      }
+    },
+    [myEmail, myUid, applyCardTradeSettlement]
+  );
+
+  const loadInboxFromServer = useCallback(async () => {
+    if (!myEmail && !myUid) return false;
+    const params = new URLSearchParams();
+    if (myEmail) params.set('email', myEmail);
+    if (myUid) params.set('uid', myUid);
+    if (user?.nickname) params.set('nickname', user.nickname);
+    if (user?.equippedCharacterId) params.set('avatarId', user.equippedCharacterId);
+
+    const res = await fetch(`/api/social/inbox?${params.toString()}`);
+    if (!res.ok) return false;
+    const json = await res.json();
+    const rawReqs = Array.isArray(json?.friend_requests) ? json.friend_requests : [];
+    const rawTrades = Array.isArray(json?.card_trades) ? json.card_trades : [];
+    const settlements = Array.isArray(json?.pending_settlements) ? json.pending_settlements : [];
+
+    settleServerPendingTrades(settlements);
+    setFriendRequests(rawReqs.map(mapRawFriendRequest));
+    setCardTrades(rawTrades.map(mapRawCardTrade));
+    return true;
+  }, [myEmail, myUid, user?.nickname, user?.equippedCharacterId, settleServerPendingTrades]);
 
   const refreshSocialInbox = useCallback(async () => {
-    if (!myEmail || user?.role !== 'student') {
+    if ((!myEmail && !myUid) || user?.role !== 'student') {
       setFriendRequests([]);
       setCardTrades([]);
       return;
@@ -131,93 +281,44 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setFriendRequests(mineReq);
       setCardTrades(mineTrades);
 
-      // Sync profile if any accepted trade just completed for us as sender
       const newlyAccepted = mineTrades.find(
         (tr) =>
           tr.status === 'accepted' &&
           tr.senderEmail.toLowerCase() === myEmail &&
           !syncedAcceptedTradeIdsRef.current.has(tr.id)
       );
+      mineTrades.forEach((tr) => {
+        if (tr.status === 'accepted') syncedAcceptedTradeIdsRef.current.add(tr.id);
+      });
       if (newlyAccepted) {
-        mineTrades.forEach((tr) => {
-          if (tr.status === 'accepted') syncedAcceptedTradeIdsRef.current.add(tr.id);
-        });
         await reloadProfile();
-      } else {
-        mineTrades.forEach((tr) => {
-          if (tr.status === 'accepted') syncedAcceptedTradeIdsRef.current.add(tr.id);
-        });
       }
       return;
     }
 
-    const isMissingRpcErr = (err: any) => {
-      const msg = String(err?.message || '').toLowerCase();
-      const code = String(err?.code || '');
-      return code === 'PGRST202' || msg.includes('schema cache') || msg.includes('could not find the function');
-    };
-
     try {
-      const { data, error } = await supabase.rpc('get_my_social_inbox');
-      let rawReqs: any[] = [];
-      let rawTrades: any[] = [];
-
-      if (error || !data) {
-        if (error && isMissingRpcErr(error)) {
-          const { data: authData } = await supabase.auth.getUser();
-          const uid = authData?.user?.id;
-          if (!uid) return;
-          const [reqsRes, tradesRes] = await Promise.all([
-            supabase
-              .from('friend_requests')
-              .select('*')
-              .or(`sender_id.eq.${uid},receiver_id.eq.${uid}`)
-              .order('created_at', { ascending: false }),
-            supabase
-              .from('card_trades')
-              .select('*')
-              .or(`sender_id.eq.${uid},receiver_id.eq.${uid}`)
-              .order('created_at', { ascending: false })
-          ]);
-          if (reqsRes.error && tradesRes.error) return;
-          rawReqs = Array.isArray(reqsRes.data) ? reqsRes.data : [];
-          rawTrades = Array.isArray(tradesRes.data) ? tradesRes.data : [];
-        } else {
-          if (error) console.warn('get_my_social_inbox warning:', error.message);
-          return;
-        }
-      } else {
-        const parsed = typeof data === 'string' ? JSON.parse(data) : data;
-        rawReqs = Array.isArray(parsed?.friend_requests) ? parsed.friend_requests : [];
-        rawTrades = Array.isArray(parsed?.card_trades) ? parsed.card_trades : [];
+      if (useServerSocialRef.current) {
+        await loadInboxFromServer();
+        return;
       }
 
-      const mappedReqs: FriendRequestRecord[] = rawReqs.map((r) => ({
-        id: String(r.id),
-        senderEmail: String(r.sender_email || '').toLowerCase(),
-        senderNickname: String(r.sender_nickname || r.sender_email || 'Player'),
-        senderAvatarId: String(r.sender_avatar_id || ''),
-        receiverEmail: String(r.receiver_email || '').toLowerCase(),
-        receiverNickname: String(r.receiver_nickname || r.receiver_email || 'Player'),
-        receiverAvatarId: String(r.receiver_avatar_id || ''),
-        status: (r.status || 'pending') as FriendRequestRecord['status'],
-        createdAt: String(r.created_at || new Date().toISOString())
-      }));
+      const { data, error } = await supabase.rpc('get_my_social_inbox');
+      if (error || !data) {
+        if (error && isMissingSupabaseSocialError(error)) {
+          useServerSocialRef.current = true;
+          await loadInboxFromServer();
+          return;
+        }
+        if (error) console.warn('get_my_social_inbox warning:', error.message);
+        return;
+      }
 
-      const mappedTrades: CardTradeRecord[] = rawTrades.map((tr) => ({
-        id: String(tr.id),
-        senderEmail: String(tr.sender_email || '').toLowerCase(),
-        senderNickname: String(tr.sender_nickname || tr.sender_email || 'Player'),
-        senderAvatarId: String(tr.sender_avatar_id || ''),
-        receiverEmail: String(tr.receiver_email || '').toLowerCase(),
-        receiverNickname: String(tr.receiver_nickname || tr.receiver_email || 'Player'),
-        receiverAvatarId: String(tr.receiver_avatar_id || ''),
-        offeredCardId: String(tr.offered_card_id || ''),
-        requestedCardId: String(tr.requested_card_id || ''),
-        status: (tr.status || 'pending') as CardTradeRecord['status'],
-        createdAt: String(tr.created_at || new Date().toISOString()),
-        updatedAt: tr.updated_at ? String(tr.updated_at) : undefined
-      }));
+      const parsed = typeof data === 'string' ? JSON.parse(data) : data;
+      const rawReqs: any[] = Array.isArray(parsed?.friend_requests) ? parsed.friend_requests : [];
+      const rawTrades: any[] = Array.isArray(parsed?.card_trades) ? parsed.card_trades : [];
+
+      const mappedReqs = rawReqs.map(mapRawFriendRequest);
+      const mappedTrades = rawTrades.map(mapRawCardTrade);
 
       setFriendRequests(mappedReqs);
       setCardTrades(mappedTrades);
@@ -225,7 +326,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const newlyAccepted = mappedTrades.find(
         (tr) =>
           tr.status === 'accepted' &&
-          tr.senderEmail.toLowerCase() === myEmail &&
+          isMe(tr.senderEmail, tr.senderId) &&
           !syncedAcceptedTradeIdsRef.current.has(tr.id)
       );
       mappedTrades.forEach((tr) => {
@@ -237,7 +338,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (e) {
       console.warn('Social inbox refresh warning:', e);
     }
-  }, [myEmail, user?.role, reloadProfile]);
+  }, [myEmail, myUid, user?.role, reloadProfile, loadInboxFromServer, isMe]);
 
   useEffect(() => {
     if (!myEmail || user?.role !== 'student') {
@@ -251,7 +352,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (document.visibilityState === 'visible') {
         void refreshSocialInbox();
       }
-    }, 15000);
+    }, 10000);
 
     const handleStorage = (ev: StorageEvent) => {
       if (
@@ -290,56 +391,62 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const incomingFriendRequests = useMemo(
     () =>
       friendRequests
-        .filter((r) => r.status === 'pending' && r.receiverEmail.toLowerCase() === myEmail)
+        .filter((r) => r.status === 'pending' && isMe(r.receiverEmail, r.receiverId))
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [friendRequests, myEmail]
+    [friendRequests, isMe]
   );
 
   const outgoingFriendRequests = useMemo(
     () =>
       friendRequests
-        .filter((r) => r.status === 'pending' && r.senderEmail.toLowerCase() === myEmail)
+        .filter((r) => r.status === 'pending' && isMe(r.senderEmail, r.senderId))
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [friendRequests, myEmail]
+    [friendRequests, isMe]
   );
 
   const friends = useMemo(() => {
     const map = new Map<string, { email: string; nickname: string; avatarId: string }>();
     for (const r of friendRequests) {
       if (r.status !== 'accepted') continue;
-      const s = r.senderEmail.toLowerCase();
-      const rec = r.receiverEmail.toLowerCase();
-      if (s === myEmail && rec && rec !== myEmail) {
-        map.set(rec, {
-          email: rec,
-          nickname: r.receiverNickname || rec.split('@')[0],
-          avatarId: r.receiverAvatarId || ''
-        });
-      } else if (rec === myEmail && s && s !== myEmail) {
-        map.set(s, {
-          email: s,
-          nickname: r.senderNickname || s.split('@')[0],
-          avatarId: r.senderAvatarId || ''
-        });
+      const senderIsMe = isMe(r.senderEmail, r.senderId);
+      const receiverIsMe = isMe(r.receiverEmail, r.receiverId);
+      if (senderIsMe && !receiverIsMe) {
+        const key = (r.receiverEmail || r.receiverId || '').toLowerCase();
+        if (key) {
+          map.set(key, {
+            email: key,
+            nickname: r.receiverNickname || (key.includes('@') ? key.split('@')[0] : 'Friend'),
+            avatarId: r.receiverAvatarId || ''
+          });
+        }
+      } else if (receiverIsMe && !senderIsMe) {
+        const key = (r.senderEmail || r.senderId || '').toLowerCase();
+        if (key) {
+          map.set(key, {
+            email: key,
+            nickname: r.senderNickname || (key.includes('@') ? key.split('@')[0] : 'Friend'),
+            avatarId: r.senderAvatarId || ''
+          });
+        }
       }
     }
     return Array.from(map.values()).sort((a, b) => a.nickname.localeCompare(b.nickname));
-  }, [friendRequests, myEmail]);
+  }, [friendRequests, isMe]);
 
   const incomingTrades = useMemo(
     () =>
       cardTrades
-        .filter((tr) => tr.status === 'pending' && tr.receiverEmail.toLowerCase() === myEmail)
+        .filter((tr) => tr.status === 'pending' && isMe(tr.receiverEmail, tr.receiverId))
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [cardTrades, myEmail]
+    [cardTrades, isMe]
   );
 
   const outgoingTrades = useMemo(
     () =>
       cardTrades
-        .filter((tr) => tr.status === 'pending' && tr.senderEmail.toLowerCase() === myEmail)
+        .filter((tr) => tr.status === 'pending' && isMe(tr.senderEmail, tr.senderId))
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [cardTrades, myEmail]
+    [cardTrades, isMe]
   );
 
   const completedTrades = useMemo(
@@ -358,28 +465,33 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const unreadInboxCount = incomingFriendRequests.length + incomingTrades.length;
 
   const isFriendWith = useCallback(
-    (email: string) => {
-      const clean = email.trim().toLowerCase();
-      return friends.some((f) => f.email.toLowerCase() === clean);
+    (identifier: string) => {
+      const clean = identifier.trim().toLowerCase();
+      if (!clean) return false;
+      return friendRequests.some(
+        (r) =>
+          r.status === 'accepted' &&
+          ((isMe(r.senderEmail, r.senderId) && matchesIdentifier(r.receiverEmail, r.receiverId, clean)) ||
+            (isMe(r.receiverEmail, r.receiverId) && matchesIdentifier(r.senderEmail, r.senderId, clean)))
+      );
     },
-    [friends]
+    [friendRequests, isMe, matchesIdentifier]
   );
 
   const getFriendshipState = useCallback(
-    (email: string) => {
-      const clean = email.trim().toLowerCase();
+    (identifier: string) => {
+      const clean = identifier.trim().toLowerCase();
       if (!clean) return { status: 'none' as const };
-      if (clean === myEmail) return { status: 'self' as const };
-      if (friends.some((f) => f.email.toLowerCase() === clean)) {
-        return { status: 'friends' as const };
-      }
-      const inc = incomingFriendRequests.find((r) => r.senderEmail.toLowerCase() === clean);
+      if (isMe(clean, clean)) return { status: 'self' as const };
+      if (isFriendWith(clean)) return { status: 'friends' as const };
+
+      const inc = incomingFriendRequests.find((r) => matchesIdentifier(r.senderEmail, r.senderId, clean));
       if (inc) return { status: 'incoming' as const, requestId: inc.id };
-      const out = outgoingFriendRequests.find((r) => r.receiverEmail.toLowerCase() === clean);
+      const out = outgoingFriendRequests.find((r) => matchesIdentifier(r.receiverEmail, r.receiverId, clean));
       if (out) return { status: 'outgoing' as const, requestId: out.id };
       return { status: 'none' as const };
     },
-    [friends, incomingFriendRequests, outgoingFriendRequests, myEmail]
+    [isMe, isFriendWith, incomingFriendRequests, outgoingFriendRequests, matchesIdentifier]
   );
 
   const getPublicProfile = useCallback(
@@ -388,7 +500,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!clean) return null;
       const lower = clean.toLowerCase();
 
-      if (user && (user.email.toLowerCase() === lower)) {
+      if (user && (user.email.toLowerCase() === lower || (myUid && myUid === lower))) {
         return toPublicProfileFromLocal(user.email.toLowerCase(), user);
       }
 
@@ -501,14 +613,14 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return null;
     },
-    [user, studentRoster]
+    [user, myUid, studentRoster]
   );
 
   const sendFriendRequest = useCallback(
     async (targetIdentifier: string, targetNickname?: string, targetAvatarId?: string) => {
       if (!user || !myEmail) return { ok: false, message: 'Sign in first.' };
       const cleanTarget = targetIdentifier.trim().toLowerCase();
-      if (!cleanTarget || cleanTarget === myEmail) {
+      if (!cleanTarget || isMe(cleanTarget, cleanTarget)) {
         return { ok: false, message: 'Cannot add yourself as a friend.' };
       }
 
@@ -553,53 +665,59 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: true, message: 'Friend request sent!' };
       }
 
+      const sendViaServer = async () => {
+        const resolved = resolveTargetDetails(cleanTarget, targetNickname, targetAvatarId);
+        const res = await fetch('/api/social/friend-request', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            senderEmail: myEmail,
+            senderUid: myUid,
+            senderNickname: user.nickname,
+            senderAvatarId: user.equippedCharacterId || '',
+            receiverEmail: resolved.email,
+            receiverUid: resolved.uid || (resolved.email ? '' : cleanTarget),
+            receiverNickname: resolved.nickname,
+            receiverAvatarId: resolved.avatarId
+          })
+        });
+        const data = await res.json();
+        if (data?.ok) {
+          await loadInboxFromServer();
+        }
+        return {
+          ok: Boolean(data?.ok),
+          message: String(data?.message || (data?.ok ? 'Friend request sent!' : 'Could not send friend request.'))
+        };
+      };
+
+      if (useServerSocialRef.current) {
+        return sendViaServer();
+      }
+
       const { error } = await supabase.rpc('send_friend_request', {
         p_receiver_identifier: targetIdentifier.trim()
       });
       if (error) {
-        const errMsg = String(error.message || '').toLowerCase();
-        const isSchemaMissing =
-          error.code === 'PGRST202' ||
-          errMsg.includes('schema cache') ||
-          errMsg.includes('could not find the function');
-        if (isSchemaMissing) {
-          const { data: authData } = await supabase.auth.getUser();
-          const uid = authData?.user?.id;
-          const clean = targetIdentifier.trim().toLowerCase();
-          const rosterMatch = studentRoster.find(
-            (r) => r.email.toLowerCase() === clean || r.id.toLowerCase() === clean
-          );
-          const receiverId =
-            rosterMatch && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rosterMatch.id) ? rosterMatch.id : null;
-          if (uid && receiverId && receiverId !== uid) {
-            const { error: insertErr } = await supabase.from('friend_requests').insert({
-              sender_id: uid,
-              sender_email: myEmail,
-              sender_nickname: user.nickname,
-              sender_avatar_id: user.equippedCharacterId || '',
-              receiver_id: receiverId,
-              receiver_email: (rosterMatch?.email || clean).toLowerCase(),
-              receiver_nickname: rosterMatch?.name || targetNickname || clean.split('@')[0],
-              receiver_avatar_id: rosterMatch?.equippedCharacterId || targetAvatarId || '',
-              status: 'pending'
-            });
-            if (!insertErr) {
-              await refreshSocialInbox();
-              return { ok: true, message: 'Friend request sent!' };
-            }
-          }
-          return {
-            ok: false,
-            message:
-              'يرجى تشغيل كود SQL المحدّث في Supabase SQL Editor (شامل NOTIFY pgrst) ليتم تحديث الدوال / Please run the updated SQL migration in Supabase SQL Editor.'
-          };
+        if (isMissingSupabaseSocialError(error)) {
+          useServerSocialRef.current = true;
+          return sendViaServer();
         }
         return { ok: false, message: error.message || 'Could not send friend request.' };
       }
       await refreshSocialInbox();
       return { ok: true, message: 'Friend request sent!' };
     },
-    [user, myEmail, studentRoster, getPublicProfile, refreshSocialInbox]
+    [
+      user,
+      myEmail,
+      myUid,
+      isMe,
+      resolveTargetDetails,
+      getPublicProfile,
+      refreshSocialInbox,
+      loadInboxFromServer
+    ]
   );
 
   const respondFriendRequest = useCallback(
@@ -624,28 +742,48 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: true, message: accept ? 'Friend request accepted!' : 'Friend request declined.' };
       }
 
+      const respondViaServer = async () => {
+        const res = await fetch('/api/social/friend-respond', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            requestId,
+            accept,
+            email: myEmail,
+            uid: myUid,
+            nickname: user.nickname,
+            avatarId: user.equippedCharacterId || ''
+          })
+        });
+        const data = await res.json();
+        if (data?.ok) {
+          await loadInboxFromServer();
+        }
+        return {
+          ok: Boolean(data?.ok),
+          message: String(data?.message || (accept ? 'Friend request accepted!' : 'Friend request declined.'))
+        };
+      };
+
+      if (useServerSocialRef.current || requestId.startsWith('fr-')) {
+        return respondViaServer();
+      }
+
       const { error } = await supabase.rpc('respond_friend_request', {
         p_request_id: requestId,
         p_accept: accept
       });
       if (error) {
-        const errMsg = String(error.message || '').toLowerCase();
-        if (error.code === 'PGRST202' || errMsg.includes('schema cache') || errMsg.includes('could not find the function')) {
-          const { error: updErr } = await supabase
-            .from('friend_requests')
-            .update({ status: accept ? 'accepted' : 'declined', updated_at: new Date().toISOString() })
-            .eq('id', requestId);
-          if (!updErr) {
-            await refreshSocialInbox();
-            return { ok: true, message: accept ? 'Friend request accepted!' : 'Friend request declined.' };
-          }
+        if (isMissingSupabaseSocialError(error)) {
+          useServerSocialRef.current = true;
+          return respondViaServer();
         }
         return { ok: false, message: error.message || 'Failed to respond to request.' };
       }
       await refreshSocialInbox();
       return { ok: true, message: accept ? 'Friend request accepted!' : 'Friend request declined.' };
     },
-    [user, myEmail, refreshSocialInbox]
+    [user, myEmail, myUid, refreshSocialInbox, loadInboxFromServer]
   );
 
   const proposeCardTrade = useCallback(
@@ -669,8 +807,9 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, message: 'You do not own the offered player card.' };
       }
 
+      const cleanRec = receiverIdentifier.trim().toLowerCase();
+
       if (!isSupabaseConfigured) {
-        const cleanRec = receiverIdentifier.trim().toLowerCase();
         if (!isFriendWith(cleanRec)) {
           return { ok: false, message: 'You must be friends before proposing a player trade.' };
         }
@@ -711,18 +850,67 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: true, message: 'Trade offer sent! Waiting for your friend to accept.' };
       }
 
+      const proposeViaServer = async () => {
+        const resolved = resolveTargetDetails(cleanRec, receiverNickname, receiverAvatarId);
+        const targetProfile = await getPublicProfile(cleanRec, receiverNickname);
+        if (targetProfile && (targetProfile.characterCounts[requestedCardId] || 0) < 1) {
+          return { ok: false, message: 'Your friend does not own the requested player.' };
+        }
+        const res = await fetch('/api/social/trade-propose', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            senderEmail: myEmail,
+            senderUid: myUid,
+            senderNickname: user.nickname,
+            senderAvatarId: user.equippedCharacterId || '',
+            receiverEmail: resolved.email || targetProfile?.email || '',
+            receiverUid: resolved.uid || (isUuidLike(cleanRec) ? cleanRec : ''),
+            receiverNickname: targetProfile?.nickname || resolved.nickname,
+            receiverAvatarId: targetProfile?.equippedCharacterId || resolved.avatarId,
+            offeredCardId,
+            requestedCardId
+          })
+        });
+        const data = await res.json();
+        if (data?.ok) {
+          await loadInboxFromServer();
+        }
+        return {
+          ok: Boolean(data?.ok),
+          message: String(data?.message || (data?.ok ? 'Trade offer sent!' : 'Could not propose trade.'))
+        };
+      };
+
+      if (useServerSocialRef.current) {
+        return proposeViaServer();
+      }
+
       const { error } = await supabase.rpc('propose_card_trade', {
         p_receiver_identifier: receiverIdentifier.trim(),
         p_offered_card_id: offeredCardId,
         p_requested_card_id: requestedCardId
       });
       if (error) {
+        if (isMissingSupabaseSocialError(error)) {
+          useServerSocialRef.current = true;
+          return proposeViaServer();
+        }
         return { ok: false, message: error.message || 'Could not propose trade.' };
       }
       await refreshSocialInbox();
       return { ok: true, message: 'Trade offer sent! Waiting for your friend to accept.' };
     },
-    [user, myEmail, isFriendWith, getPublicProfile, refreshSocialInbox]
+    [
+      user,
+      myEmail,
+      myUid,
+      isFriendWith,
+      resolveTargetDetails,
+      getPublicProfile,
+      refreshSocialInbox,
+      loadInboxFromServer
+    ]
   );
 
   const respondCardTrade = useCallback(
@@ -767,7 +955,6 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return { ok: false, message: 'You no longer own the requested card.' };
         }
 
-        // Perform atomic two-way swap
         if (senderCounts[trade.offeredCardId] - 1 <= 0) delete senderCounts[trade.offeredCardId];
         else senderCounts[trade.offeredCardId] -= 1;
         senderCounts[trade.requestedCardId] = (senderCounts[trade.requestedCardId] || 0) + 1;
@@ -823,11 +1010,59 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: true, message: 'Trade completed! Players swapped between both accounts.' };
       }
 
+      const respondTradeViaServer = async () => {
+        const trade = cardTrades.find((tr) => tr.id === tradeId);
+        if (!trade) {
+          return { ok: false, message: 'Trade offer not found.' };
+        }
+        if (accept) {
+          const myCounts = extractCounts(user);
+          if ((myCounts[trade.requestedCardId] || 0) < 1) {
+            return { ok: false, message: 'You no longer own the requested player card.' };
+          }
+        }
+        const res = await fetch('/api/social/trade-respond', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tradeId,
+            accept,
+            email: myEmail,
+            uid: myUid,
+            nickname: user.nickname,
+            avatarId: user.equippedCharacterId || ''
+          })
+        });
+        const data = await res.json();
+        if (data?.ok && accept) {
+          applyCardTradeSettlement(trade.requestedCardId, trade.offeredCardId);
+          syncedAcceptedTradeIdsRef.current.add(tradeId);
+        }
+        if (data?.ok) {
+          await loadInboxFromServer();
+        }
+        return {
+          ok: Boolean(data?.ok),
+          message: String(
+            data?.message ||
+              (accept ? 'Trade completed! Players swapped between both accounts.' : 'Trade declined.')
+          )
+        };
+      };
+
+      if (useServerSocialRef.current || tradeId.startsWith('tr-')) {
+        return respondTradeViaServer();
+      }
+
       const { error } = await supabase.rpc('respond_card_trade', {
         p_trade_id: tradeId,
         p_accept: accept
       });
       if (error) {
+        if (isMissingSupabaseSocialError(error)) {
+          useServerSocialRef.current = true;
+          return respondTradeViaServer();
+        }
         return { ok: false, message: error.message || 'Trade could not be completed.' };
       }
       if (accept) {
@@ -840,7 +1075,16 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         message: accept ? 'Trade completed! Players swapped between both accounts.' : 'Trade declined.'
       };
     },
-    [user, myEmail, reloadProfile, refreshSocialInbox]
+    [
+      user,
+      myEmail,
+      myUid,
+      cardTrades,
+      applyCardTradeSettlement,
+      reloadProfile,
+      refreshSocialInbox,
+      loadInboxFromServer
+    ]
   );
 
   const cancelCardTrade = useCallback(
@@ -859,14 +1103,38 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: true, message: 'Trade offer cancelled.' };
       }
 
+      const cancelViaServer = async () => {
+        const res = await fetch('/api/social/trade-cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tradeId, email: myEmail, uid: myUid })
+        });
+        const data = await res.json();
+        if (data?.ok) {
+          await loadInboxFromServer();
+        }
+        return {
+          ok: Boolean(data?.ok),
+          message: String(data?.message || 'Trade offer cancelled.')
+        };
+      };
+
+      if (useServerSocialRef.current || tradeId.startsWith('tr-')) {
+        return cancelViaServer();
+      }
+
       const { error } = await supabase.rpc('cancel_card_trade', { p_trade_id: tradeId });
       if (error) {
+        if (isMissingSupabaseSocialError(error)) {
+          useServerSocialRef.current = true;
+          return cancelViaServer();
+        }
         return { ok: false, message: error.message || 'Could not cancel trade.' };
       }
       await refreshSocialInbox();
       return { ok: true, message: 'Trade offer cancelled.' };
     },
-    [user, myEmail, refreshSocialInbox]
+    [user, myEmail, myUid, refreshSocialInbox, loadInboxFromServer]
   );
 
   const value = useMemo<SocialContextType>(

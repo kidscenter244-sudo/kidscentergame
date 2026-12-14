@@ -5,6 +5,7 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 interface AuthContextType {
   user: UserAccount | null;
+  authUserId: string | null;
   isAuthenticated: boolean;
   isTeacher: boolean;
   login: (email: string, pass: string) => Promise<{ success: boolean; message: string }>;
@@ -18,6 +19,7 @@ interface AuthContextType {
   sellCharacter: (characterId: string) => { sold: boolean; coinsReceived: number; remainingCount: number };
   grantCharacterCopy: (characterId: string) => void;
   consumeCharacterCopy: (characterId: string) => boolean;
+  applyCardTradeSettlement: (removeCardId: string, addCardId: string) => boolean;
   recordDuelResult: (outcome: 'win' | 'loss' | 'draw') => void;
   equipCharacter: (characterId: string) => void;
   updateSquad: (nextSquad: UserSquad) => void;
@@ -1184,6 +1186,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return true;
   }, [saveUser]);
 
+  const applyCardTradeSettlement = useCallback((removeCardId: string, addCardId: string) => {
+    const current = userRef.current;
+    if (!current || current.role !== 'student' || !removeCardId || !addCardId) return false;
+    const counts = buildCharacterCounts(current.unlockedCharacters, current.characterCounts, current.stats?.characterCounts);
+    const existing = counts[removeCardId] || 0;
+    if (existing < 1) return false;
+    const nextCounts = { ...counts };
+    if (existing - 1 <= 0) {
+      delete nextCounts[removeCardId];
+    } else {
+      nextCounts[removeCardId] = existing - 1;
+    }
+    nextCounts[addCardId] = (nextCounts[addCardId] || 0) + 1;
+    const nextUnlocked = Object.keys(nextCounts);
+    const nextEquipped =
+      current.equippedCharacterId === removeCardId && !nextCounts[removeCardId]
+        ? nextUnlocked[0] || ''
+        : current.equippedCharacterId || addCardId;
+    const nextSquad = normalizeSquad(current.squad, nextCounts);
+    saveUser({
+      ...current,
+      unlockedCharacters: nextUnlocked,
+      characterCounts: nextCounts,
+      equippedCharacterId: nextEquipped,
+      squad: nextSquad,
+      stats: { ...current.stats, characterCounts: nextCounts }
+    });
+    return true;
+  }, [saveUser]);
+
   const recordDuelResult = useCallback((outcome: 'win' | 'loss' | 'draw') => {
     const current = userRef.current;
     if (!current || current.role !== 'student' || outcome === 'draw') return;
@@ -1319,6 +1351,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const contextValue = useMemo<AuthContextType>(() => ({
     user,
+    authUserId,
     isAuthenticated: !!user && user.email !== DEFAULT_USER.email,
     isTeacher: user?.role === 'teacher',
     login,
@@ -1332,6 +1365,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     sellCharacter,
     grantCharacterCopy,
     consumeCharacterCopy,
+    applyCardTradeSettlement,
     recordDuelResult,
     equipCharacter,
     updateSquad,
@@ -1347,6 +1381,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     awardStudentCoins
   }), [
     user,
+    authUserId,
     login,
     teacherLogin,
     register,
@@ -1358,6 +1393,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     sellCharacter,
     grantCharacterCopy,
     consumeCharacterCopy,
+    applyCardTradeSettlement,
     recordDuelResult,
     equipCharacter,
     updateSquad,
