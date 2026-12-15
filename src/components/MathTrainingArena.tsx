@@ -861,7 +861,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                       max="50"
                       value={mixedAddSubCount}
                       onChange={(e) => setMixedAddSubCount(parseInt(e.target.value) || 1)}
-                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm"
+                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-neutral-950 placeholder:text-neutral-500"
                     />
                   </div>
                   <div>
@@ -874,7 +874,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                       max="10"
                       value={mixedAddSubNumbers}
                       onChange={(e) => setMixedAddSubNumbers(parseInt(e.target.value) || 2)}
-                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm"
+                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-neutral-950 placeholder:text-neutral-500"
                     />
                   </div>
                   <div>
@@ -887,7 +887,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                       max="5"
                       value={mixedAddSubDigits}
                       onChange={(e) => setMixedAddSubDigits(parseInt(e.target.value) || 1)}
-                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm"
+                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-neutral-950 placeholder:text-neutral-500"
                     />
                   </div>
 
@@ -966,7 +966,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                       max="50"
                       value={mixedMultCount}
                       onChange={(e) => setMixedMultCount(parseInt(e.target.value) || 1)}
-                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm"
+                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-neutral-950 placeholder:text-neutral-500"
                     />
                   </div>
                   <div>
@@ -979,7 +979,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                       max="5"
                       value={mixedMultDigits1}
                       onChange={(e) => setMixedMultDigits1(parseInt(e.target.value) || 1)}
-                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm"
+                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-neutral-950 placeholder:text-neutral-500"
                     />
                   </div>
                   <div>
@@ -992,7 +992,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                       max="5"
                       value={mixedMultDigits2}
                       onChange={(e) => setMixedMultDigits2(parseInt(e.target.value) || 1)}
-                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm"
+                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-neutral-950 placeholder:text-neutral-500"
                     />
                   </div>
                   <div className="sm:col-span-3">
@@ -1043,7 +1043,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                       max="50"
                       value={mixedDivCount}
                       onChange={(e) => setMixedDivCount(parseInt(e.target.value) || 1)}
-                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm"
+                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-neutral-950 placeholder:text-neutral-500"
                     />
                   </div>
                   <div>
@@ -1056,7 +1056,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                       max="6"
                       value={mixedDivDividendDigits}
                       onChange={(e) => setMixedDivDividendDigits(parseInt(e.target.value) || 2)}
-                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm"
+                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-neutral-950 placeholder:text-neutral-500"
                     />
                   </div>
                   <div>
@@ -1069,7 +1069,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                       max="4"
                       value={mixedDivDivisorDigits}
                       onChange={(e) => setMixedDivDivisorDigits(parseInt(e.target.value) || 1)}
-                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm"
+                      className="w-full px-3 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-neutral-950 placeholder:text-neutral-500"
                     />
                   </div>
                   <div className="sm:col-span-3">
@@ -1104,7 +1104,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                 value={mixedMinutes}
                 onChange={(e) => setMixedMinutes(parseFloat(e.target.value) || 0)}
                 placeholder={t('0 = Untimed', '0 = بدون وقت')}
-                className="w-28 px-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-center"
+                className="w-28 px-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-bold text-sm text-center text-neutral-950 placeholder:text-neutral-500"
               />
             </div>
 

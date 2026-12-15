@@ -263,7 +263,7 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
                       onChange={(e) => setInputVal(normalizeNumericInput(e.target.value))}
                       placeholder={t('Type answer & Enter', 'اكتب الإجابة واضغط Enter')}
                       disabled={feedback !== null}
-                      className="w-full h-14 bg-neutral-50 border-3 border-neutral-900 rounded-2xl text-right px-4 font-mono text-3xl font-black text-neutral-900 focus:outline-none focus:ring-4 focus:ring-amber-400"
+                      className="w-full h-14 bg-neutral-50 border-3 border-neutral-900 rounded-2xl text-right px-4 font-mono text-3xl font-black text-neutral-950 placeholder:text-neutral-500 focus:outline-none focus:ring-4 focus:ring-amber-400"
                     />
                     <button
                       type="submit"
@@ -299,7 +299,7 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
                       onChange={(e) => setInputVal(normalizeNumericInput(e.target.value))}
                       placeholder={t('Type answer & Enter', 'اكتب الإجابة واضغط Enter')}
                       disabled={feedback !== null}
-                      className="w-full h-14 bg-neutral-50 border-3 border-neutral-900 rounded-2xl text-center px-4 font-mono text-3xl font-black text-neutral-900 focus:outline-none focus:ring-4 focus:ring-amber-400"
+                      className="w-full h-14 bg-neutral-50 border-3 border-neutral-900 rounded-2xl text-center px-4 font-mono text-3xl font-black text-neutral-950 placeholder:text-neutral-500 focus:outline-none focus:ring-4 focus:ring-amber-400"
                     />
                     <button
                       type="submit"
@@ -516,7 +516,7 @@ export const DuelGlobalOverlays: React.FC = () => {
                           max={500}
                           value={oppQuestionStr}
                           onChange={(e) => setOppQuestionStr(e.target.value)}
-                          className="w-full px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black"
+                          className="w-full px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black text-neutral-950 placeholder:text-neutral-500"
                         />
                         <div className="flex flex-wrap gap-1">
                           {[5, 10, 20, 30].map((n) => (
@@ -546,7 +546,7 @@ export const DuelGlobalOverlays: React.FC = () => {
                           step={0.5}
                           value={oppTimeMinutesStr}
                           onChange={(e) => setOppTimeMinutesStr(e.target.value)}
-                          className="w-full px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black"
+                          className="w-full px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black text-neutral-950 placeholder:text-neutral-500"
                         />
                         <div className="flex flex-wrap gap-1">
                           {[

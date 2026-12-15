@@ -358,7 +358,7 @@ export const StudentLeaderboard: React.FC<StudentLeaderboardProps> = ({ onViewPr
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder={t('Search student by name or email...', 'ابحث عن طالب بالاسم أو البريد...')}
-              className="w-full pl-9 pr-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-bold text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+              className="w-full pl-9 pr-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-bold text-xs text-neutral-950 placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
             />
           </div>
 

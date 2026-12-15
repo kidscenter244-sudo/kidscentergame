@@ -524,7 +524,7 @@ export const FriendsInboxPage: React.FC<FriendsInboxPageProps> = ({ onViewProfil
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder={t('Search any player to inspect their 11-player squad or add friend...', 'ابحث عن أي لاعب لمشاهدة تشكيلته أو إضافته صديقاً...')}
-              className="w-full pl-9 pr-3 py-2.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl text-xs font-bold"
+              className="w-full pl-9 pr-3 py-2.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl text-xs font-bold text-neutral-950 placeholder:text-neutral-500"
             />
           </div>
 

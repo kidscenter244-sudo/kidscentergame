@@ -685,7 +685,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                         step={50}
                         value={wagerCoins}
                         onChange={(e) => setWagerCoins(Math.max(200, Number(e.target.value) || 200))}
-                        className="w-28 px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black"
+                        className="w-28 px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black text-neutral-950 placeholder:text-neutral-500"
                       />
                     </div>
                     <p className="text-[11px] font-bold text-amber-900">
@@ -849,7 +849,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                                 max={10}
                                 value={addSubNumbers}
                                 onChange={(e) => setAddSubNumbers(Math.max(2, Math.min(10, parseInt(e.target.value) || 2)))}
-                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-950 placeholder:text-neutral-500"
                               />
                             </div>
                             <div>
@@ -863,7 +863,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                                 max={5}
                                 value={addSubDigits}
                                 onChange={(e) => setAddSubDigits(Math.max(1, Math.min(5, parseInt(e.target.value) || 1)))}
-                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-950 placeholder:text-neutral-500"
                               />
                             </div>
                           </div>
@@ -955,7 +955,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                                 max={5}
                                 value={multDigits1}
                                 onChange={(e) => setMultDigits1(Math.max(1, Math.min(5, parseInt(e.target.value) || 1)))}
-                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-950 placeholder:text-neutral-500"
                               />
                             </div>
                             <div>
@@ -968,7 +968,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                                 max={5}
                                 value={multDigits2}
                                 onChange={(e) => setMultDigits2(Math.max(1, Math.min(5, parseInt(e.target.value) || 1)))}
-                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-950 placeholder:text-neutral-500"
                               />
                             </div>
                           </div>
@@ -1043,7 +1043,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                                   setDivDividendDigits(next);
                                   if (divDivisorDigits >= next) setDivDivisorDigits(next - 1);
                                 }}
-                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-950 placeholder:text-neutral-500"
                               />
                             </div>
                             <div>
@@ -1060,7 +1060,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                                     Math.max(1, Math.min(divDividendDigits - 1, parseInt(e.target.value) || 1))
                                   )
                                 }
-                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm"
+                                className="w-full px-3 py-1.5 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-950 placeholder:text-neutral-500"
                               />
                             </div>
                           </div>
@@ -1121,7 +1121,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                             value={questionCountStr}
                             onChange={(e) => setQuestionCountStr(e.target.value)}
                             onBlur={() => setQuestionCountStr(String(parsedQuestionCount))}
-                            className="w-full px-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-900"
+                            className="w-full px-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-950 placeholder:text-neutral-500"
                             placeholder="10"
                           />
                           <div className="flex flex-wrap gap-1">
@@ -1156,7 +1156,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                             value={timeMinutesStr}
                             onChange={(e) => setTimeMinutesStr(e.target.value)}
                             onBlur={() => setTimeMinutesStr(String(parsedTimeMinutes))}
-                            className="w-full px-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-900"
+                            className="w-full px-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-950 placeholder:text-neutral-500"
                             placeholder="2"
                           />
                           <div className="flex flex-wrap gap-1">

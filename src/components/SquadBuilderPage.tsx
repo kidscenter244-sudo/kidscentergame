@@ -428,7 +428,7 @@ export const SquadBuilderPage: React.FC<SquadBuilderPageProps> = ({ onGoToLocker
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   placeholder={t('Filter your owned players...', 'ابحث في لاعبيك المملوكين...')}
-                  className="w-full pl-9 pr-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl text-xs font-bold"
+                  className="w-full pl-9 pr-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl text-xs font-bold text-neutral-950 placeholder:text-neutral-500"
                 />
               </div>
 
