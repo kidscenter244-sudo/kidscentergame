@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { getSavedPasswordForEmail } from '../utils/savedAccounts';
 import { sounds } from '../utils/audio';
-import { X, Lock, Mail, Copy, Check, ShieldCheck } from 'lucide-react';
+import { X, Lock, Mail, Copy, Check, ShieldCheck, Eye, EyeOff, KeyRound } from 'lucide-react';
 
 export const AuthModal: React.FC = () => {
   const {
@@ -11,7 +12,11 @@ export const AuthModal: React.FC = () => {
     login,
     register,
     user,
+    isAuthenticated,
     logout,
+    savedDeviceAccounts,
+    quickLoginSavedAccount,
+    getMySavedPassword,
     exportSyncCode,
     importSyncCode
   } = useAuth();
@@ -23,9 +28,20 @@ export const AuthModal: React.FC = () => {
   const [nickname, setNickname] = useState('');
   const [syncInput, setSyncInput] = useState('');
   const [copied, setCopied] = useState(false);
+  const [showOwnPass, setShowOwnPass] = useState(false);
+  const [copiedOwnPass, setCopiedOwnPass] = useState(false);
   const [msg, setMsg] = useState<{ text: string; error: boolean } | null>(null);
 
+  useEffect(() => {
+    if (!isAuthModalOpen) {
+      setShowOwnPass(false);
+      setMsg(null);
+    }
+  }, [isAuthModalOpen]);
+
   if (!isAuthModalOpen) return null;
+
+  const ownSavedPass = isAuthenticated && user?.role === 'student' ? getMySavedPassword() : '';
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,23 +165,100 @@ export const AuthModal: React.FC = () => {
             </div>
           )}
 
-          {/* Current user status */}
+          {/* Current user status + Owner-Only Password Reveal */}
           {user && (
-            <div className="mb-4 p-3 bg-neutral-50 border border-neutral-300 rounded-xl flex items-center justify-between text-xs font-semibold">
-              <div>
-                <span className="text-neutral-500 block text-[10px] uppercase font-bold">
-                  {t('Current Player', 'اللاعب الحالي')}
-                </span>
-                <span className="font-black text-neutral-900">{user.nickname}</span> ({user.email})
+            <div className="mb-4 p-3.5 bg-neutral-50 border-2 border-neutral-900 rounded-2xl space-y-2 text-xs font-semibold">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-neutral-500 block text-[10px] uppercase font-bold">
+                    {t('Current Player (Private)', 'اللاعب الحالي (خاص بك)')}
+                  </span>
+                  <span className="font-black text-neutral-900">{user.nickname}</span>{' '}
+                  <span className="text-neutral-600 text-[11px]" dir="ltr">({user.email})</span>
+                </div>
+                <div className="font-mono font-bold text-amber-700 bg-amber-100 px-2 py-1 rounded-md border border-neutral-900 shrink-0">
+                  🪙 {user.coins}
+                </div>
               </div>
-              <div className="font-mono font-bold text-amber-700 bg-amber-100 px-2 py-1 rounded-md border border-neutral-900">
-                🪙 {user.coins}
-              </div>
+
+              {ownSavedPass && (
+                <div className="pt-2 border-t border-neutral-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <KeyRound className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span className="text-[11px] font-black text-neutral-700">
+                      {t('Password:', 'كلمة المرور:')}
+                    </span>
+                    <span className="font-mono font-black text-neutral-900 truncate" dir="ltr">
+                      {showOwnPass ? ownSavedPass : '••••••••'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playKeyClick();
+                        setShowOwnPass((v) => !v);
+                      }}
+                      className="px-2 py-1 bg-white hover:bg-neutral-100 border border-neutral-900 rounded-lg text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                    >
+                      {showOwnPass ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                      <span>{showOwnPass ? t('Hide', 'إخفاء') : t('Show', 'إظهار')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playKeyClick();
+                        navigator.clipboard.writeText(ownSavedPass).then(() => {
+                          setCopiedOwnPass(true);
+                          setTimeout(() => setCopiedOwnPass(false), 1800);
+                        });
+                      }}
+                      className="px-2 py-1 bg-amber-300 hover:bg-amber-400 border border-neutral-900 rounded-lg text-[10px] font-black cursor-pointer"
+                    >
+                      {copiedOwnPass ? t('Copied', 'نُسخت') : t('Copy', 'نسخ')}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {mode === 'login' && (
             <form onSubmit={handleLogin} className="space-y-4">
+              {savedDeviceAccounts.length > 0 && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-400 rounded-xl space-y-1.5">
+                  <span className="text-[10px] font-black text-emerald-950 block">
+                    {t('Quick Switch Saved Account:', 'تبديل سريع بين الحسابات المحفوظة:')}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {savedDeviceAccounts.map((acc) => (
+                      <button
+                        key={acc.email}
+                        type="button"
+                        onClick={async () => {
+                          sounds.playKeyClick();
+                          if (getSavedPasswordForEmail(acc.email)) {
+                            const res = await quickLoginSavedAccount(acc.email);
+                            setMsg({ text: res.message, error: !res.success });
+                            if (res.success) {
+                              setTimeout(() => {
+                                setMsg(null);
+                                closeAuthModal();
+                              }, 700);
+                            }
+                          } else {
+                            setEmail(acc.email);
+                          }
+                        }}
+                        className="px-2.5 py-1 bg-white hover:bg-amber-100 border border-neutral-900 rounded-lg text-[11px] font-black text-neutral-900 cursor-pointer"
+                      >
+                        {acc.nickname}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-black uppercase text-neutral-700 mb-1">
                   {t('Email Address', 'البريد الإلكتروني')}

@@ -2,17 +2,33 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { UserAccount, QuizSessionSummary, StudentRosterRecord, UserSquad, FormationId, SocialOutboxState } from '../types';
 import { CHARACTERS } from '../data/characters';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  SavedDeviceAccount,
+  getSavedPasswordForEmail,
+  hasExplicitLogoutFlag,
+  readSavedDeviceAccounts,
+  removeSavedDeviceAccount as removeSavedAccountFromStorage,
+  setExplicitLogoutFlag,
+  upsertSavedDeviceAccount
+} from '../utils/savedAccounts';
 
 interface AuthContextType {
   user: UserAccount | null;
   authUserId: string | null;
+  isAuthInitializing: boolean;
   isAuthenticated: boolean;
   isTeacher: boolean;
-  login: (email: string, pass: string) => Promise<{ success: boolean; message: string }>;
+  login: (email: string, pass: string, rememberMe?: boolean) => Promise<{ success: boolean; message: string }>;
   teacherLogin: (passcode: string) => Promise<{ success: boolean; message: string }>;
-  register: (email: string, pass: string, nickname: string) => Promise<{ success: boolean; message: string }>;
+  register: (email: string, pass: string, nickname: string, rememberMe?: boolean) => Promise<{ success: boolean; message: string }>;
   loginGuest: () => void;
   logout: () => void;
+  savedDeviceAccounts: SavedDeviceAccount[];
+  quickLoginSavedAccount: (email: string) => Promise<{ success: boolean; message: string }>;
+  removeSavedDeviceAccount: (email: string) => void;
+  getMySavedPassword: () => string;
+  saveMyLocalPassword: (pass: string) => void;
+  changeMyPassword: (newPass: string) => Promise<{ success: boolean; message: string }>;
   addCoins: (amount: number) => void;
   spendCoins: (amount: number) => boolean;
   unlockCharacter: (characterId: string, price: number) => boolean;
@@ -26,6 +42,9 @@ interface AuthContextType {
   ) => boolean;
   updateSocialOutbox: (updater: (prev: SocialOutboxState) => SocialOutboxState) => Promise<void>;
   recordDuelResult: (outcome: 'win' | 'loss' | 'draw') => void;
+  recordMatchdayResult: (won: boolean, coinsReward: number) => void;
+  claimMissionReward: (missionId: string, coinsReward: number) => boolean;
+  recordWheelSpin: (coinsReward: number, bonusCardId?: string) => void;
   equipCharacter: (characterId: string) => void;
   updateSquad: (nextSquad: UserSquad) => void;
   reloadProfile: () => Promise<void>;
@@ -316,6 +335,8 @@ const mapProfile = (row: any, email: string): UserAccount => {
       characterCounts: counts,
       duelWins: Number(row.duel_wins ?? rowStats.duelWins ?? 0),
       duelLosses: Number(row.duel_losses ?? rowStats.duelLosses ?? 0),
+      matchdayWins: Number(row.matchday_wins ?? rowStats.matchdayWins ?? 0),
+      matchdayPlayed: Number(row.matchday_played ?? rowStats.matchdayPlayed ?? 0),
       dailyStreak: Number(row.daily_streak ?? rowStats.dailyStreak ?? 0),
       lastActiveDate: row.last_active_date
         ? String(row.last_active_date).slice(0, 10)
@@ -364,6 +385,7 @@ const mapRosterRow = (row: any): StudentRosterRecord => {
     squad: normalizeSquad(row.squad || stats.squad, counts),
     duelWins: Number(row.duel_wins ?? stats.duelWins ?? 0),
     duelLosses: Number(row.duel_losses ?? stats.duelLosses ?? 0),
+    matchdayWins: Number(row.matchday_wins ?? stats.matchdayWins ?? 0),
     socialOutbox,
     lastActive: row.updated_at || 'Recently active'
   };
@@ -374,11 +396,16 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserAccount | null>(null);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const [isAuthInitializing, setIsAuthInitializing] = useState<boolean>(true);
   const [teacherPasscode, setTeacherPasscode] = useState<string | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [studentRoster, setStudentRoster] = useState<StudentRosterRecord[]>([]);
+  const [savedDeviceAccounts, setSavedDeviceAccounts] = useState<SavedDeviceAccount[]>(() =>
+    readSavedDeviceAccounts()
+  );
   const pendingSave = useRef<Promise<void>>(Promise.resolve());
   const isRegisteringRef = useRef(false);
+  const sessionPasswordRef = useRef<string>('');
   const userRef = useRef<UserAccount | null>(null);
   userRef.current = user;
   const authUserIdRef = useRef<string | null>(null);
@@ -388,6 +415,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const inFlightSyncRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
   const inFlightRosterRef = useRef<Promise<StudentRosterRecord[]> | null>(null);
   const lastRosterJsonRef = useRef<string>('');
+
+  const withTimeout = useCallback(async <T,>(promise: PromiseLike<T>, ms: number, fallback: T): Promise<T> => {
+    let timerId: number | undefined;
+    try {
+      return await Promise.race([
+        Promise.resolve(promise).catch(() => fallback),
+        new Promise<T>((resolve) => {
+          timerId = window.setTimeout(() => resolve(fallback), ms);
+        })
+      ]);
+    } finally {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+    }
+  }, []);
+
+  const refreshSavedDeviceAccounts = useCallback(() => {
+    setSavedDeviceAccounts(readSavedDeviceAccounts());
+  }, []);
 
   const loadTeacherRoster = useCallback(async (passcode: string) => {
     const clean = normalizePasscode(passcode);
@@ -470,16 +515,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     const promise = (async () => {
       try {
-        const { data, error } = await supabase.rpc('get_public_leaderboard');
+        const { data, error } = await withTimeout(
+          supabase.rpc('get_public_leaderboard'),
+          4500,
+          { data: null, error: { message: 'leaderboard timeout' } } as any
+        );
         if (error) {
           console.warn('Could not load Supabase leaderboard:', formatSupabaseError(error));
           try {
-            const { data: selfRows } = await supabase
-              .from('profiles')
-              .select('id, nickname, email, coins, equipped_character_id, unlocked_characters, stats, updated_at')
-              .eq('role', 'student')
-              .order('coins', { ascending: false })
-              .limit(50);
+            const { data: selfRows } = await withTimeout(
+              supabase
+                .from('profiles')
+                .select('id, nickname, email, coins, equipped_character_id, unlocked_characters, stats, updated_at')
+                .eq('role', 'student')
+                .order('coins', { ascending: false })
+                .limit(50),
+              3000,
+              { data: null } as any
+            );
             if (Array.isArray(selfRows) && selfRows.length > 0) {
               const mapped = selfRows.map(mapRosterRow);
               const json = JSON.stringify(mapped);
@@ -509,7 +562,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     })();
     inFlightRosterRef.current = promise;
     return promise;
-  }, [loadTeacherRoster]);
+  }, [loadTeacherRoster, withTimeout]);
 
   const persistProfile = async (authId: string, profile: UserAccount) => {
     if (!isSupabaseConfigured) return;
@@ -541,6 +594,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       character_counts: profile.characterCounts || {},
       duel_wins: clampPgInt(profile.stats.duelWins, 0),
       duel_losses: clampPgInt(profile.stats.duelLosses, 0),
+      matchday_wins: clampPgInt(profile.stats.matchdayWins, 0),
+      matchday_played: clampPgInt(profile.stats.matchdayPlayed, 0),
       squad: profile.squad || createEmptySquad()
     };
 
@@ -557,6 +612,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         msg.includes('character_counts') ||
         msg.includes('duel_wins') ||
         msg.includes('duel_losses') ||
+        msg.includes('matchday_wins') ||
+        msg.includes('matchday_played') ||
         msg.includes('squad')
       );
     };
@@ -587,39 +644,70 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     throw new Error(formatSupabaseError(error));
   };
 
-  const loadCloudProfile = async (authId: string, email: string) => {
+  const loadCloudProfile = async (authId: string, email: string, fallbackNickname?: string) => {
+    const cleanEmail = email.trim().toLowerCase();
     let cachedProfile: UserAccount | null = null;
     try {
-      const cached = localStorage.getItem(`kids_center_user_${email.toLowerCase()}`);
+      const cached = localStorage.getItem(`kids_center_user_${cleanEmail}`);
       if (cached) {
         const parsed = JSON.parse(cached) as UserAccount;
-        if (parsed?.email?.toLowerCase() === email.toLowerCase()) {
+        if (parsed?.email?.toLowerCase() === cleanEmail) {
           cachedProfile = sanitizeUnearnedYamal(parsed);
         }
       }
     } catch { /* Ignore invalid local cache. */ }
 
-    const { data, error } = await supabase.from('profiles').select('*').eq('id', authId).maybeSingle();
+    // Hydrate cached profile immediately for this verified email so kids don't wait on slow networks
+    if (cachedProfile && !userRef.current) {
+      setAuthUserId(authId);
+      authUserIdRef.current = authId;
+      setUser(cachedProfile);
+      userRef.current = cachedProfile;
+      localStorage.setItem('kids_center_active_email', cleanEmail);
+    }
+
+    const { data, error } = await withTimeout(
+      supabase.from('profiles').select('*').eq('id', authId).maybeSingle(),
+      4500,
+      { data: null, error: { message: 'Profile fetch timeout' } } as any
+    );
+
     if (error) {
       console.warn('Supabase profile read warning:', formatSupabaseError(error));
       if (cachedProfile) {
         setAuthUserId(authId);
+        authUserIdRef.current = authId;
         setUser(cachedProfile);
-        localStorage.setItem('kids_center_active_email', cachedProfile.email.toLowerCase());
+        userRef.current = cachedProfile;
+        localStorage.setItem('kids_center_active_email', cleanEmail);
         return;
       }
-      throw new Error(formatSupabaseError(error));
+      // Graceful fallback profile so an authenticated user is never blocked by a transient timeout
+      const starterProfile: UserAccount = {
+        ...DEFAULT_USER,
+        email: cleanEmail,
+        nickname: fallbackNickname?.trim() || cleanEmail.split('@')[0]
+      };
+      setAuthUserId(authId);
+      authUserIdRef.current = authId;
+      setUser(starterProfile);
+      userRef.current = starterProfile;
+      localStorage.setItem(`kids_center_user_${cleanEmail}`, JSON.stringify(starterProfile));
+      localStorage.setItem('kids_center_active_email', cleanEmail);
+      return;
     }
 
     const cloudProfile = data
-      ? mapProfile(data, email)
-      : { ...DEFAULT_USER, email, nickname: email.split('@')[0] };
+      ? mapProfile(data, cleanEmail)
+      : { ...DEFAULT_USER, email: cleanEmail, nickname: fallbackNickname?.trim() || cleanEmail.split('@')[0] };
 
     let profile = cloudProfile;
     if (cachedProfile) {
       const cloudCharacters = cloudProfile.unlockedCharacters || [];
       const localCharacters = cachedProfile.unlockedCharacters || [];
-      const restoreLocalWallet = localCharacters.length > cloudCharacters.length;
+      const localHasNewerProgress =
+        localCharacters.length > cloudCharacters.length ||
+        (cachedProfile.stats?.totalCoinsEarned || 0) > (cloudProfile.stats?.totalCoinsEarned || 0);
       const mergedCounts = buildCharacterCounts(Array.from(new Set([...cloudCharacters, ...localCharacters])));
       for (const [cid, cnt] of Object.entries(cloudProfile.characterCounts || {})) {
         mergedCounts[cid] = Math.max(mergedCounts[cid] || 0, Number(cnt) || 0);
@@ -630,7 +718,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const cloudOutbox = cloudProfile.stats?.socialOutbox || {};
       const cachedOutbox = cachedProfile.stats?.socialOutbox || {};
       const mergedOutbox: SocialOutboxState = {
-        email: (cloudOutbox.email || cachedOutbox.email || email).toLowerCase(),
+        email: (cloudOutbox.email || cachedOutbox.email || cleanEmail).toLowerCase(),
         friendRequests:
           (cloudOutbox.friendRequests?.length || 0) >= (cachedOutbox.friendRequests?.length || 0)
             ? cloudOutbox.friendRequests || []
@@ -648,6 +736,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             ? cloudOutbox.tradeResponses || []
             : cachedOutbox.tradeResponses || []
       };
+      const mergedClaimedMissions = Array.from(
+        new Set([
+          ...(cloudProfile.stats.claimedMissionIds || []),
+          ...(cachedProfile.stats?.claimedMissionIds || [])
+        ])
+      );
+      const cloudWheelTs = cloudProfile.stats.lastWheelSpinAt ? new Date(cloudProfile.stats.lastWheelSpinAt).getTime() : 0;
+      const cachedWheelTs = cachedProfile.stats?.lastWheelSpinAt ? new Date(cachedProfile.stats.lastWheelSpinAt).getTime() : 0;
       const mergedStats = {
         totalSolved: Math.max(cloudProfile.stats.totalSolved || 0, cachedProfile.stats?.totalSolved || 0),
         totalCorrect: Math.max(cloudProfile.stats.totalCorrect || 0, cachedProfile.stats?.totalCorrect || 0),
@@ -657,6 +753,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         lastActiveDate: cloudProfile.stats.lastActiveDate || cachedProfile.stats?.lastActiveDate,
         duelWins: Math.max(cloudProfile.stats.duelWins || 0, cachedProfile.stats?.duelWins || 0),
         duelLosses: Math.max(cloudProfile.stats.duelLosses || 0, cachedProfile.stats?.duelLosses || 0),
+        matchdayWins: Math.max(cloudProfile.stats.matchdayWins || 0, cachedProfile.stats?.matchdayWins || 0),
+        matchdayPlayed: Math.max(cloudProfile.stats.matchdayPlayed || 0, cachedProfile.stats?.matchdayPlayed || 0),
+        claimedMissionIds: mergedClaimedMissions,
+        lastWheelSpinAt:
+          cachedWheelTs > cloudWheelTs
+            ? cachedProfile.stats?.lastWheelSpinAt
+            : cloudProfile.stats.lastWheelSpinAt,
         characterCounts: mergedCounts,
         socialOutbox: mergedOutbox
       };
@@ -664,15 +767,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .filter((item, index, all) => all.findIndex(other => other.id === item.id) === index)
         .slice(0, 100);
       const mergedUnlocked = Object.keys(mergedCounts).filter((id) => mergedCounts[id] > 0);
+      const cloudSquadHasPlayers = (cloudProfile.squad?.slots || []).some(Boolean) || Boolean(cloudProfile.squad?.managerId);
       profile = sanitizeUnearnedYamal({
         ...cloudProfile,
-        coins: restoreLocalWallet ? Number(cachedProfile.coins ?? cloudProfile.coins) : cloudProfile.coins,
+        coins: localHasNewerProgress
+          ? Math.max(Number(cachedProfile.coins ?? 0), Number(cloudProfile.coins ?? 0))
+          : Number(cloudProfile.coins ?? 0),
         unlockedCharacters: mergedUnlocked,
         characterCounts: mergedCounts,
-        equippedCharacterId: localCharacters.includes(cachedProfile.equippedCharacterId)
-          ? cachedProfile.equippedCharacterId
-          : (cloudCharacters.includes(cloudProfile.equippedCharacterId)
-              ? cloudProfile.equippedCharacterId
+        squad: cloudSquadHasPlayers ? cloudProfile.squad : (cachedProfile.squad || cloudProfile.squad),
+        equippedCharacterId: cloudCharacters.includes(cloudProfile.equippedCharacterId)
+          ? cloudProfile.equippedCharacterId
+          : (localCharacters.includes(cachedProfile.equippedCharacterId)
+              ? cachedProfile.equippedCharacterId
               : mergedUnlocked[0] || ''),
         stats: mergedStats,
         history: mergedHistory
@@ -684,7 +791,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ...profile.stats,
           socialOutbox: {
             ...(profile.stats.socialOutbox || {}),
-            email: email.toLowerCase()
+            email: cleanEmail
           }
         }
       };
@@ -693,7 +800,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Touch daily login streak (via RPC if available, plus local calculation)
     let streakUpdated = false;
     try {
-      const { data: streakData, error: streakErr } = await supabase.rpc('touch_daily_streak');
+      const { data: streakData, error: streakErr } = await withTimeout(
+        supabase.rpc('touch_daily_streak'),
+        2500,
+        { data: null, error: { message: 'streak timeout' } } as any
+      );
       if (!streakErr && Array.isArray(streakData) && streakData[0]) {
         profile = {
           ...profile,
@@ -729,23 +840,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (!data || streakUpdated || JSON.stringify(profile) !== JSON.stringify(cloudProfile)) {
-      try {
-        await persistProfile(authId, profile);
-      } catch (persistErr) {
+      void persistProfile(authId, profile).catch((persistErr) => {
         console.warn('Cloud profile save deferred:', formatSupabaseError(persistErr));
-      }
+      });
     }
     setAuthUserId(authId);
+    authUserIdRef.current = authId;
     setUser(profile);
+    userRef.current = profile;
+    setExplicitLogoutFlag(false);
     localStorage.setItem(`kids_center_user_${profile.email.toLowerCase()}`, JSON.stringify(profile));
     localStorage.setItem('kids_center_active_email', profile.email.toLowerCase());
+    localStorage.setItem('kids_center_passed_gate', 'true');
+    if (readSavedDeviceAccounts().some((a) => a.email === profile.email.toLowerCase())) {
+      upsertSavedDeviceAccount({
+        email: profile.email,
+        nickname: profile.nickname,
+        equippedCharacterId: profile.equippedCharacterId
+      });
+      refreshSavedDeviceAccounts();
+    }
   };
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
       const activeEmail = localStorage.getItem('kids_center_active_email');
-      if (activeEmail) {
-        const lower = activeEmail.toLowerCase();
+      const savedList = readSavedDeviceAccounts();
+      const targetEmail =
+        activeEmail || (!hasExplicitLogoutFlag() ? savedList.find((a) => a.rememberAutoLogin)?.email : undefined);
+
+      if (targetEmail) {
+        const lower = targetEmail.toLowerCase();
         const accounts = readLocalAccounts();
         if (accounts[lower]?.profile) {
           let p = sanitizeUnearnedYamal(accounts[lower].profile);
@@ -767,12 +892,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             writeLocalAccounts(accounts);
             localStorage.setItem(`kids_center_user_${lower}`, JSON.stringify(p));
           }
+          if (accounts[lower].password) {
+            sessionPasswordRef.current = accounts[lower].password;
+          }
+          localStorage.setItem('kids_center_active_email', lower);
+          localStorage.setItem('kids_center_passed_gate', 'true');
           setUser(p);
         } else {
           try {
             const cached =
               localStorage.getItem(`kids_center_user_${lower}`) ||
-              localStorage.getItem(`kids_center_user_${activeEmail}`);
+              localStorage.getItem(`kids_center_user_${targetEmail}`);
             if (cached) {
               let p = sanitizeUnearnedYamal(JSON.parse(cached) as UserAccount);
               const streakUpdate = computeDailyStreakUpdate(p.stats?.dailyStreak, p.stats?.lastActiveDate);
@@ -787,6 +917,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 };
                 localStorage.setItem(`kids_center_user_${lower}`, JSON.stringify(p));
               }
+              localStorage.setItem('kids_center_active_email', lower);
+              localStorage.setItem('kids_center_passed_gate', 'true');
               setUser(p);
             } else if (lower === DEFAULT_USER.email) {
               setUser(DEFAULT_USER);
@@ -797,28 +929,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
       setStudentRoster(buildLocalRoster());
+      setIsAuthInitializing(false);
       return;
     }
 
     let alive = true;
-    const syncSessionOnce = (uid: string, email: string) => {
+    const syncSessionOnce = (uid: string, email: string, fallbackNickname?: string) => {
       if (inFlightSyncRef.current?.key === uid) {
         return inFlightSyncRef.current.promise;
       }
       const promise = (async () => {
         try {
           try {
-            await loadCloudProfile(uid, email);
+            await loadCloudProfile(uid, email, fallbackNickname);
           } catch (e) {
             console.warn('Could not load cloud player profile:', formatSupabaseError(e));
             return;
           }
-          try {
-            await refreshStudentRoster();
-          } catch (e) {
-            // A leaderboard RPC/schema issue must not be reported as a player-profile sync failure.
+          void refreshStudentRoster().catch((e) => {
             console.warn('Could not refresh cloud student leaderboard:', formatSupabaseError(e));
-          }
+          });
         } finally {
           if (inFlightSyncRef.current?.key === uid) {
             inFlightSyncRef.current = null;
@@ -829,30 +959,76 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return promise;
     };
 
-    supabase.auth.getSession().then(({ data, error }) => {
-      if (!alive || error) {
-        if (error) console.error(error);
-        return;
+    const bootstrapSession = async () => {
+      try {
+        const res = await withTimeout(
+          supabase.auth.getSession(),
+          4500,
+          { data: { session: null }, error: { message: 'Session check timeout' } } as any
+        );
+        if (!alive) return;
+        const session = res?.data?.session;
+        if (session?.user?.email) {
+          const metaNick =
+            typeof session.user.user_metadata?.nickname === 'string'
+              ? session.user.user_metadata.nickname
+              : undefined;
+          await syncSessionOnce(session.user.id, session.user.email, metaNick);
+          return;
+        }
+
+        // If no Supabase session is active and the kid did NOT explicitly click Log Out,
+        // silently restore their remembered device account so they never lose their place.
+        if (!hasExplicitLogoutFlag()) {
+          const activeEmail = (localStorage.getItem('kids_center_active_email') || '').trim().toLowerCase();
+          const savedList = readSavedDeviceAccounts();
+          const candidate =
+            savedList.find((a) => a.email === activeEmail && a.rememberAutoLogin) ||
+            savedList.find((a) => a.rememberAutoLogin);
+          const savedPass = candidate ? getSavedPasswordForEmail(candidate.email) : '';
+          if (candidate && savedPass) {
+            const signRes = await withTimeout(
+              supabase.auth.signInWithPassword({ email: candidate.email, password: savedPass }),
+              5000,
+              { data: { user: null }, error: { message: 'Auto-login timeout' } } as any
+            );
+            if (!alive) return;
+            if (!signRes?.error && signRes?.data?.user?.email) {
+              sessionPasswordRef.current = savedPass;
+              await syncSessionOnce(signRes.data.user.id, signRes.data.user.email, candidate.nickname);
+              return;
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Session bootstrap warning:', formatSupabaseError(e));
+      } finally {
+        if (alive) setIsAuthInitializing(false);
       }
-      const session = data.session;
-      if (session?.user.email && authUserIdRef.current !== session.user.id) {
-        void syncSessionOnce(session.user.id, session.user.email);
-      }
-    });
+    };
+
+    void bootstrapSession();
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!alive || isRegisteringRef.current) return;
-      if (session?.user.email) {
+      if (session?.user?.email) {
         if (event === 'INITIAL_SESSION' && authUserIdRef.current === session.user.id) {
           return;
         }
+        const metaNick =
+          typeof session.user.user_metadata?.nickname === 'string'
+            ? session.user.user_metadata.nickname
+            : undefined;
         window.setTimeout(() => {
           if (!alive || isRegisteringRef.current) return;
-          void syncSessionOnce(session.user.id, session.user.email!);
+          void syncSessionOnce(session.user.id, session.user.email!, metaNick);
         }, 0);
       } else if (!teacherPasscodeRef.current && event === 'SIGNED_OUT') {
+        sessionPasswordRef.current = '';
         setAuthUserId(null);
+        authUserIdRef.current = null;
         setUser(null);
+        userRef.current = null;
       }
     });
 
@@ -860,7 +1036,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       alive = false;
       listener.subscription.unsubscribe();
     };
-  }, [refreshStudentRoster]);
+  }, [refreshStudentRoster, refreshSavedDeviceAccounts, withTimeout]);
 
   const saveUser = useCallback((updated: UserAccount) => {
     const normalized = normalizeInventory(updated);
@@ -874,6 +1050,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       localStorage.setItem(`kids_center_user_${cleanEmail}`, JSON.stringify(compacted));
       if (compacted.role !== 'teacher') localStorage.setItem('kids_center_active_email', cleanEmail);
+      if (
+        compacted.role === 'student' &&
+        cleanEmail !== DEFAULT_USER.email &&
+        readSavedDeviceAccounts().some((a) => a.email === cleanEmail)
+      ) {
+        upsertSavedDeviceAccount({
+          email: cleanEmail,
+          nickname: compacted.nickname,
+          equippedCharacterId: compacted.equippedCharacterId
+        });
+        refreshSavedDeviceAccounts();
+      }
     } catch (e) { console.error('Local cache update failed:', e); }
 
     if (!isSupabaseConfigured) {
@@ -904,9 +1092,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         })
         .catch(e => console.error('Could not save player progress to Supabase:', e));
     }
-  }, [refreshStudentRoster]);
+  }, [refreshStudentRoster, refreshSavedDeviceAccounts]);
 
-  const login = useCallback(async (email: string, pass: string) => {
+  const login = useCallback(async (email: string, pass: string, rememberMe = true) => {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !pass) return { success: false, message: 'Please enter both email and password.' };
 
@@ -932,13 +1120,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updatedAt: new Date().toISOString()
       };
       writeLocalAccounts(accounts);
+      sessionPasswordRef.current = pass;
+      setExplicitLogoutFlag(false);
+      if (rememberMe) {
+        upsertSavedDeviceAccount({
+          email: cleanEmail,
+          nickname: p.nickname,
+          equippedCharacterId: p.equippedCharacterId,
+          password: pass,
+          rememberAutoLogin: true
+        });
+        refreshSavedDeviceAccounts();
+      }
       setAuthUserId(null);
       authUserIdRef.current = null;
       setTeacherPasscode(null);
       teacherPasscodeRef.current = null;
       setUser(p);
+      userRef.current = p;
       localStorage.setItem(`kids_center_user_${cleanEmail}`, JSON.stringify(p));
       localStorage.setItem('kids_center_active_email', cleanEmail);
+      localStorage.setItem('kids_center_passed_gate', 'true');
       setStudentRoster(buildLocalRoster());
       setIsAuthModalOpen(false);
       return { success: true, message: `Welcome back, ${p.nickname}!` };
@@ -948,22 +1150,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (error) return { success: false, message: error.message };
     if (!data.user?.email) return { success: false, message: 'Could not verify your account.' };
     try {
+      sessionPasswordRef.current = pass;
+      setExplicitLogoutFlag(false);
       setTeacherPasscode(null);
       teacherPasscodeRef.current = null;
       await loadCloudProfile(data.user.id, data.user.email);
-      try {
-        await refreshStudentRoster();
-      } catch (rosterError) {
-        console.error('Profile loaded successfully, but the leaderboard could not refresh:', rosterError);
+      const loadedUser = userRef.current;
+      if (rememberMe) {
+        upsertSavedDeviceAccount({
+          email: cleanEmail,
+          nickname: loadedUser?.nickname || cleanEmail.split('@')[0],
+          equippedCharacterId: loadedUser?.equippedCharacterId || '',
+          password: pass,
+          rememberAutoLogin: true
+        });
+        refreshSavedDeviceAccounts();
       }
+      void refreshStudentRoster().catch((rosterError) => {
+        console.error('Profile loaded successfully, but the leaderboard could not refresh:', rosterError);
+      });
       setIsAuthModalOpen(false);
-      return { success: true, message: `Welcome back, ${cleanEmail}!` };
+      return { success: true, message: `Welcome back, ${loadedUser?.nickname || cleanEmail}!` };
     } catch (e: any) {
       return { success: false, message: e?.message || 'Could not load your player profile.' };
     }
-  }, [refreshStudentRoster]);
+  }, [refreshStudentRoster, refreshSavedDeviceAccounts]);
 
-  const register = useCallback(async (email: string, pass: string, nickname: string) => {
+  const register = useCallback(async (email: string, pass: string, nickname: string, rememberMe = true) => {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) return { success: false, message: 'Please enter a valid email address.' };
     if (!pass || pass.length < 6) return { success: false, message: 'Password must be at least 6 characters.' };
@@ -998,13 +1211,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updatedAt: new Date().toISOString()
       };
       writeLocalAccounts(accounts);
+      sessionPasswordRef.current = pass;
+      setExplicitLogoutFlag(false);
+      if (rememberMe) {
+        upsertSavedDeviceAccount({
+          email: cleanEmail,
+          nickname: cleanNickname,
+          equippedCharacterId: '',
+          password: pass,
+          rememberAutoLogin: true
+        });
+        refreshSavedDeviceAccounts();
+      }
       localStorage.setItem(`kids_center_user_${cleanEmail}`, JSON.stringify(newProfile));
       localStorage.setItem('kids_center_active_email', cleanEmail);
+      localStorage.setItem('kids_center_passed_gate', 'true');
       setAuthUserId(null);
       authUserIdRef.current = null;
       setTeacherPasscode(null);
       teacherPasscodeRef.current = null;
       setUser(newProfile);
+      userRef.current = newProfile;
       setStudentRoster(buildLocalRoster());
       setIsAuthModalOpen(false);
       return { success: true, message: `Welcome, ${cleanNickname}!` };
@@ -1039,18 +1266,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         history: []
       };
       await persistProfile(data.user.id, newProfile);
+      sessionPasswordRef.current = pass;
+      setExplicitLogoutFlag(false);
+      if (rememberMe) {
+        upsertSavedDeviceAccount({
+          email: cleanEmail,
+          nickname: cleanNickname,
+          equippedCharacterId: '',
+          password: pass,
+          rememberAutoLogin: true
+        });
+        refreshSavedDeviceAccounts();
+      }
       localStorage.setItem(`kids_center_user_${cleanEmail}`, JSON.stringify(newProfile));
       localStorage.setItem('kids_center_active_email', cleanEmail);
+      localStorage.setItem('kids_center_passed_gate', 'true');
       setTeacherPasscode(null);
       teacherPasscodeRef.current = null;
       setAuthUserId(data.user.id);
       authUserIdRef.current = data.user.id;
       setUser(newProfile);
-      try {
-        await refreshStudentRoster();
-      } catch (rosterError) {
+      userRef.current = newProfile;
+      void refreshStudentRoster().catch((rosterError) => {
         console.error('Account created successfully, but the leaderboard could not refresh:', rosterError);
-      }
+      });
       setIsAuthModalOpen(false);
       return { success: true, message: `Welcome, ${cleanNickname}!` };
     } catch (e: any) {
@@ -1058,7 +1297,90 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       isRegisteringRef.current = false;
     }
-  }, [refreshStudentRoster]);
+  }, [refreshStudentRoster, refreshSavedDeviceAccounts]);
+
+  const quickLoginSavedAccount = useCallback(async (email: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const pass = getSavedPasswordForEmail(cleanEmail);
+    if (!pass) {
+      return {
+        success: false,
+        message: 'Saved password unavailable — please enter your password once to save it.'
+      };
+    }
+    return login(cleanEmail, pass, true);
+  }, [login]);
+
+  const removeSavedDeviceAccount = useCallback((email: string) => {
+    removeSavedAccountFromStorage(email);
+    refreshSavedDeviceAccounts();
+  }, [refreshSavedDeviceAccounts]);
+
+  const getMySavedPassword = useCallback(() => {
+    const current = userRef.current;
+    if (!current || current.role !== 'student' || current.email === DEFAULT_USER.email) return '';
+    return sessionPasswordRef.current || getSavedPasswordForEmail(current.email);
+  }, []);
+
+  const saveMyLocalPassword = useCallback((pass: string) => {
+    const current = userRef.current;
+    if (!current || current.role !== 'student' || current.email === DEFAULT_USER.email || !pass) return;
+    sessionPasswordRef.current = pass;
+    upsertSavedDeviceAccount({
+      email: current.email,
+      nickname: current.nickname,
+      equippedCharacterId: current.equippedCharacterId,
+      password: pass,
+      rememberAutoLogin: true
+    });
+    refreshSavedDeviceAccounts();
+  }, [refreshSavedDeviceAccounts]);
+
+  const changeMyPassword = useCallback(async (newPass: string) => {
+    const current = userRef.current;
+    if (!current || current.role !== 'student' || current.email === DEFAULT_USER.email) {
+      return { success: false, message: 'Sign in with a student account first.' };
+    }
+    if (!newPass || newPass.length < 6) {
+      return { success: false, message: 'Password must be at least 6 characters.' };
+    }
+
+    if (!isSupabaseConfigured) {
+      const cleanEmail = current.email.toLowerCase();
+      const accounts = readLocalAccounts();
+      accounts[cleanEmail] = {
+        password: newPass,
+        profile: accounts[cleanEmail]?.profile || current,
+        updatedAt: new Date().toISOString()
+      };
+      writeLocalAccounts(accounts);
+      sessionPasswordRef.current = newPass;
+      upsertSavedDeviceAccount({
+        email: cleanEmail,
+        nickname: current.nickname,
+        equippedCharacterId: current.equippedCharacterId,
+        password: newPass,
+        rememberAutoLogin: true
+      });
+      refreshSavedDeviceAccounts();
+      return { success: true, message: 'Password updated and saved securely for your account!' };
+    }
+
+    const { error } = await supabase.auth.updateUser({ password: newPass });
+    if (error) {
+      return { success: false, message: error.message || 'Could not update password.' };
+    }
+    sessionPasswordRef.current = newPass;
+    upsertSavedDeviceAccount({
+      email: current.email,
+      nickname: current.nickname,
+      equippedCharacterId: current.equippedCharacterId,
+      password: newPass,
+      rememberAutoLogin: true
+    });
+    refreshSavedDeviceAccounts();
+    return { success: true, message: 'Password updated and saved for your account!' };
+  }, [refreshSavedDeviceAccounts]);
 
   const teacherLogin = useCallback(async (passcode: string) => {
     const cleanPasscode = normalizePasscode(passcode);
@@ -1089,6 +1411,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [loadTeacherRoster]);
 
   const loginGuest = useCallback(() => {
+    sessionPasswordRef.current = '';
+    setExplicitLogoutFlag(false);
     setAuthUserId(null);
     authUserIdRef.current = null;
     setTeacherPasscode(null);
@@ -1108,17 +1432,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
     setUser(guestProfile);
+    userRef.current = guestProfile;
     localStorage.setItem(`kids_center_user_${DEFAULT_USER.email}`, JSON.stringify(guestProfile));
     localStorage.setItem('kids_center_active_email', DEFAULT_USER.email);
+    localStorage.setItem('kids_center_passed_gate', 'true');
     setIsAuthModalOpen(false);
   }, []);
 
   const logout = useCallback(() => {
     void (async () => {
       try { await pendingSave.current; } catch (e) { console.error(e); }
+      sessionPasswordRef.current = '';
+      setExplicitLogoutFlag(true);
       teacherPasscodeRef.current = null;
       authUserIdRef.current = null;
-      setAuthUserId(null); setTeacherPasscode(null); setUser(null); setIsAuthModalOpen(false);
+      setAuthUserId(null); setTeacherPasscode(null); setUser(null); userRef.current = null; setIsAuthModalOpen(false);
       localStorage.removeItem('kids_center_active_email');
       localStorage.removeItem('kids_center_passed_gate');
       if (isSupabaseConfigured) {
@@ -1336,6 +1664,73 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, [saveUser]);
 
+  const recordMatchdayResult = useCallback(
+    (won: boolean, coinsReward: number) => {
+      const current = userRef.current;
+      if (!current || current.role !== 'student') return;
+      const safeCoins = Math.max(0, Math.floor(coinsReward));
+      saveUser({
+        ...current,
+        coins: current.coins + safeCoins,
+        stats: {
+          ...current.stats,
+          totalCoinsEarned: (current.stats.totalCoinsEarned || 0) + safeCoins,
+          matchdayPlayed: (current.stats.matchdayPlayed || 0) + 1,
+          matchdayWins: (current.stats.matchdayWins || 0) + (won ? 1 : 0)
+        }
+      });
+    },
+    [saveUser]
+  );
+
+  const claimMissionReward = useCallback(
+    (missionId: string, coinsReward: number) => {
+      const current = userRef.current;
+      if (!current || current.role !== 'student') return false;
+      const existing = current.stats.claimedMissionIds || [];
+      if (existing.includes(missionId)) return false;
+      const safeCoins = Math.max(0, Math.floor(coinsReward));
+      saveUser({
+        ...current,
+        coins: current.coins + safeCoins,
+        stats: {
+          ...current.stats,
+          totalCoinsEarned: (current.stats.totalCoinsEarned || 0) + safeCoins,
+          claimedMissionIds: [...existing, missionId]
+        }
+      });
+      return true;
+    },
+    [saveUser]
+  );
+
+  const recordWheelSpin = useCallback(
+    (coinsReward: number, bonusCardId?: string) => {
+      const current = userRef.current;
+      if (!current || current.role !== 'student') return;
+      const safeCoins = Math.max(0, Math.floor(coinsReward));
+      const counts = buildCharacterCounts(current.unlockedCharacters, current.characterCounts, current.stats?.characterCounts);
+      if (bonusCardId) {
+        counts[bonusCardId] = (counts[bonusCardId] || 0) + 1;
+      }
+      const nextUnlocked = Object.keys(counts);
+      saveUser({
+        ...current,
+        coins: current.coins + safeCoins,
+        unlockedCharacters: nextUnlocked,
+        characterCounts: counts,
+        equippedCharacterId: current.equippedCharacterId || bonusCardId || nextUnlocked[0] || '',
+        stats: {
+          ...current.stats,
+          totalCoinsEarned: (current.stats.totalCoinsEarned || 0) + safeCoins,
+          characterCounts: counts,
+          lastWheelSpinAt: new Date().toISOString()
+        }
+      });
+    },
+    [saveUser]
+  );
+
   const equipCharacter = useCallback((characterId: string) => {
     const current = userRef.current;
     if (current?.role === 'student' && current.unlockedCharacters.includes(characterId)) {
@@ -1459,6 +1854,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const contextValue = useMemo<AuthContextType>(() => ({
     user,
     authUserId,
+    isAuthInitializing,
     isAuthenticated: !!user && user.email !== DEFAULT_USER.email,
     isTeacher: user?.role === 'teacher',
     login,
@@ -1466,6 +1862,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     register,
     loginGuest,
     logout,
+    savedDeviceAccounts,
+    quickLoginSavedAccount,
+    removeSavedDeviceAccount,
+    getMySavedPassword,
+    saveMyLocalPassword,
+    changeMyPassword,
     addCoins,
     spendCoins,
     unlockCharacter,
@@ -1475,6 +1877,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyCardTradeSettlement,
     updateSocialOutbox,
     recordDuelResult,
+    recordMatchdayResult,
+    claimMissionReward,
+    recordWheelSpin,
     equipCharacter,
     updateSquad,
     reloadProfile,
@@ -1490,11 +1895,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }), [
     user,
     authUserId,
+    isAuthInitializing,
     login,
     teacherLogin,
     register,
     loginGuest,
     logout,
+    savedDeviceAccounts,
+    quickLoginSavedAccount,
+    removeSavedDeviceAccount,
+    getMySavedPassword,
+    saveMyLocalPassword,
+    changeMyPassword,
     addCoins,
     spendCoins,
     unlockCharacter,
@@ -1504,6 +1916,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyCardTradeSettlement,
     updateSocialOutbox,
     recordDuelResult,
+    recordMatchdayResult,
+    claimMissionReward,
+    recordWheelSpin,
     equipCharacter,
     updateSquad,
     reloadProfile,

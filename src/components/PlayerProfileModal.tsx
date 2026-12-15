@@ -51,6 +51,8 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
   const getPublicProfileRef = React.useRef(getPublicProfile);
   getPublicProfileRef.current = getPublicProfile;
 
+  const [reloadNonce, setReloadNonce] = useState(0);
+
   useEffect(() => {
     if (!identifier) {
       setProfile(null);
@@ -65,6 +67,11 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
     setShowTradeBox(initialOpenTrade);
     setOfferedCardId('');
     setRequestedCardId('');
+
+    const watchdogId = window.setTimeout(() => {
+      if (alive) setLoading(false);
+    }, 5000);
+
     void getPublicProfileRef
       .current(identifier, fallbackNickname)
       .then((res) => {
@@ -76,12 +83,14 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
         setProfile(null);
       })
       .finally(() => {
+        window.clearTimeout(watchdogId);
         if (alive) setLoading(false);
       });
     return () => {
       alive = false;
+      window.clearTimeout(watchdogId);
     };
-  }, [identifier, fallbackNickname, initialOpenTrade]);
+  }, [identifier, fallbackNickname, initialOpenTrade, reloadNonce]);
 
   const myOwnedCards = useMemo(() => {
     const counts = user?.characterCounts || {};
@@ -158,7 +167,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl bg-neutral-50 border-4 border-neutral-900 rounded-3xl shadow-[0_12px_0_0_#171717] overflow-hidden my-auto max-h-[92vh] flex flex-col"
+        className="w-full max-w-4xl bg-neutral-50 dark:bg-slate-900 border-4 border-neutral-900 dark:border-slate-700 rounded-3xl shadow-[0_12px_0_0_#171717] overflow-hidden my-auto max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Modal Header */}
@@ -192,7 +201,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                 )}
               </div>
               <p className="text-[11px] font-bold text-neutral-400 truncate">
-                {profile?.email || ''}
+                {profile?.email || (identifier.includes('@') ? identifier : '')}
               </p>
             </div>
           </div>
@@ -209,16 +218,23 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
 
         {/* Scrollable Modal Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-5">
-          {loading ? (
+          {loading && !profile ? (
             <div className="py-16 text-center space-y-2">
-              <div className="w-10 h-10 border-4 border-neutral-900 border-t-amber-400 rounded-full animate-spin mx-auto" />
-              <p className="text-xs font-black text-neutral-600">{t('Loading player profile...', 'جاري تحميل البروفايل...')}</p>
+              <div className="w-10 h-10 border-4 border-neutral-900 dark:border-amber-400 border-t-amber-400 dark:border-t-transparent rounded-full animate-spin mx-auto" />
+              <p className="text-xs font-black text-neutral-600 dark:text-slate-300">{t('Loading player profile...', 'جاري تحميل البروفايل...')}</p>
             </div>
           ) : !profile ? (
-            <div className="py-12 text-center space-y-2 bg-white border-2 border-neutral-900 rounded-2xl p-6">
-              <p className="text-sm font-black text-neutral-900">
-                {t('Player profile not found.', 'تعذر العثور على هذا اللاعب.')}
+            <div className="py-10 text-center space-y-3 bg-white dark:bg-slate-800 border-2 border-neutral-900 dark:border-slate-700 rounded-2xl p-6">
+              <p className="text-sm font-black text-neutral-900 dark:text-white">
+                {t('Player profile could not be loaded right now.', 'تعذر تحميل بروفايل هذا اللاعب حالياً.')}
               </p>
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="px-4 py-2 bg-amber-400 hover:bg-amber-500 text-neutral-950 border-2 border-neutral-900 rounded-xl text-xs font-black cursor-pointer"
+              >
+                {t('Try Again', 'إعادة المحاولة')}
+              </button>
             </div>
           ) : (
             <>

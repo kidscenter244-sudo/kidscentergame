@@ -325,12 +325,12 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const resA = submissions[match.playerA.clientId] || {
         score: 0,
         totalQuestions: match.problems.length,
-        timeSeconds: match.examConfig.timeLimitSeconds || 999
+        timeSeconds: match.examConfig.timeLimitSeconds || 9999
       };
       const resB = submissions[match.playerB.clientId] || {
         score: 0,
         totalQuestions: match.problems.length,
-        timeSeconds: match.examConfig.timeLimitSeconds || 999
+        timeSeconds: match.examConfig.timeLimitSeconds || 9999
       };
 
       const record = buildDuelMatchRecord({
@@ -757,7 +757,7 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         const wagerType: DuelWagerType = params.wagerType === 'character' ? 'character' : 'coins';
-        const wagerCoins = Math.max(1000, Math.floor(Number(params.wagerCoins) || 1000));
+        const wagerCoins = Math.max(200, Math.floor(Number(params.wagerCoins) || 200));
 
         if (wagerType === 'coins') {
           if (challenger.coins < wagerCoins) {

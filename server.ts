@@ -343,12 +343,12 @@ async function startServer() {
     const resA = match.results[match.playerA.clientId] || {
       score: 0,
       totalQuestions: match.problems.length,
-      timeSeconds: match.examConfig.timeLimitSeconds || 999
+      timeSeconds: match.examConfig.timeLimitSeconds || 9999
     };
     const resB = match.results[match.playerB.clientId] || {
       score: 0,
       totalQuestions: match.problems.length,
-      timeSeconds: match.examConfig.timeLimitSeconds || 999
+      timeSeconds: match.examConfig.timeLimitSeconds || 9999
     };
 
     let winnerEmail: string | 'draw' = 'draw';
@@ -447,7 +447,7 @@ async function startServer() {
           }
 
           const wagerType: DuelWagerType = msg.wagerType === 'character' ? 'character' : 'coins';
-          const wagerCoins = Math.max(1000, Math.floor(Number(msg.wagerCoins) || 1000));
+          const wagerCoins = Math.max(200, Math.floor(Number(msg.wagerCoins) || 200));
 
           if (wagerType === 'coins') {
             if (challenger.coins < wagerCoins) {
@@ -547,8 +547,9 @@ async function startServer() {
             const chosen = MYSTERY_WHEEL_PRESETS[Math.floor(Math.random() * MYSTERY_WHEEL_PRESETS.length)];
             finalExam = { ...chosen };
           } else if (finalExam.selectionMode === 'dual-pick' && msg.opponentDraft) {
-            const qCount = Math.max(5, Math.min(20, Number(msg.opponentDraft.questionCount) || finalExam.questionCount));
-            const tSec = Math.max(30, Math.min(240, Number(msg.opponentDraft.timeLimitSeconds) || finalExam.timeLimitSeconds));
+            const qCount = Math.max(1, Math.min(500, Math.floor(Number(msg.opponentDraft.questionCount) || finalExam.questionCount || 10)));
+            const rawSec = Number(msg.opponentDraft.timeLimitSeconds);
+            const tSec = Number.isFinite(rawSec) && rawSec >= 0 ? Math.min(10800, Math.round(rawSec)) : (finalExam.timeLimitSeconds || 0);
             finalExam.questionCount = qCount;
             finalExam.timeLimitSeconds = tSec;
             const s: any = { ...(finalExam.settings || {}) };
@@ -566,8 +567,10 @@ async function startServer() {
               s.timeLimitSeconds = tSec;
             }
             finalExam.settings = s;
-            finalExam.labelEn = `${finalExam.labelEn.split('•')[0].trim()} • ${qCount} Qs / ${tSec}s`;
-            finalExam.labelAr = `${finalExam.labelAr.split('•')[0].trim()} • ${qCount} سؤال / ${tSec}ث`;
+            const tEn = !tSec ? 'Open Time' : tSec % 60 === 0 ? `${tSec / 60}m` : `${tSec}s`;
+            const tAr = !tSec ? 'وقت مفتوح' : tSec % 60 === 0 ? `${tSec / 60} د` : `${tSec}ث`;
+            finalExam.labelEn = `${finalExam.labelEn.split('•')[0].trim()} • ${qCount} Qs / ${tEn}`;
+            finalExam.labelAr = `${finalExam.labelAr.split('•')[0].trim()} • ${qCount} سؤال / ${tAr}`;
           }
 
           const problems = generateQuizProblems(finalExam.type, finalExam.settings as any);

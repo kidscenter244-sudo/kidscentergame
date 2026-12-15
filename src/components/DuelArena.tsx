@@ -21,14 +21,14 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
 
   // Challenge builder state
   const [wagerType, setWagerType] = useState<DuelWagerType>('coins');
-  const [wagerCoins, setWagerCoins] = useState<number>(2000);
+  const [wagerCoins, setWagerCoins] = useState<number>(200);
   const [selectedCardId, setSelectedCardId] = useState<string>(
     user?.equippedCharacterId || user?.unlockedCharacters?.[0] || ''
   );
   const [selectionMode, setSelectionMode] = useState<'dual-pick' | 'mystery-wheel' | 'challenger-pick'>('dual-pick');
   const [examType, setExamType] = useState<'add-sub' | 'multiplication' | 'division' | 'mixed'>('multiplication');
-  const [questionCount, setQuestionCount] = useState<number>(10);
-  const [timeLimitSeconds, setTimeLimitSeconds] = useState<number>(60);
+  const [questionCountStr, setQuestionCountStr] = useState<string>('10');
+  const [timeMinutesStr, setTimeMinutesStr] = useState<string>('2');
 
   // Arena-style exact digits & numbers controls
   const [addSubNumbers, setAddSubNumbers] = useState<number>(3);
@@ -106,15 +106,21 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
     return Array.from(map.values()).sort((a, b) => b.wins - a.wins || a.losses - b.losses);
   }, [duelHistory]);
 
+  const parsedQuestionCount = Math.max(1, Math.min(500, Math.floor(Number(questionCountStr) || 10)));
+  const parsedTimeMinutes = Math.max(0, Math.min(180, Number(timeMinutesStr === '' ? 0 : timeMinutesStr) || 0));
+  const parsedTimeSeconds = Math.round(parsedTimeMinutes * 60);
+
   const buildExamConfig = (): DuelExamConfig => {
-    const qCount = Math.max(5, Math.min(20, questionCount));
-    const tSec = Math.max(30, Math.min(240, timeLimitSeconds));
+    const qCount = parsedQuestionCount;
+    const tSec = parsedTimeSeconds;
+    const durEn = tSec === 0 ? 'Open Time' : tSec % 60 === 0 ? `${tSec / 60}m` : `${parsedTimeMinutes}m`;
+    const durAr = tSec === 0 ? 'وقت مفتوح' : tSec % 60 === 0 ? `${tSec / 60} د` : `${parsedTimeMinutes} د`;
 
     if (selectionMode === 'mystery-wheel') {
       return {
         type: 'mixed',
         questionCount: 10,
-        timeLimitSeconds: 75,
+        timeLimitSeconds: 120,
         settings: {
           includeAddSub: true,
           addSubCount: 4,
@@ -128,7 +134,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
           divCount: 2,
           divDividendDigits: 3,
           divDivisorDigits: 1,
-          timeLimitSeconds: 75
+          timeLimitSeconds: 120
         },
         labelEn: 'Mystery Wheel Spin (Random Fair Mix)',
         labelAr: 'عجلة الحظ (تحدي عشوائي عادل)',
@@ -164,8 +170,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
           hasDecimals: addSubDecimals,
           decimalPlaces: addSubDecimals ? addSubDecimalPlaces : 0
         },
-        labelEn: `Add & Sub (${safeNumbers} Rows × ${safeDigits}D, ${formulaLabelEn}${addSubDecimals ? `, ${addSubDecimalPlaces} Dec` : ''}) • ${qCount} Qs / ${tSec}s`,
-        labelAr: `جمع وطرح (${safeNumbers} أرقام × ${safeDigits} خانات، ${formulaLabelAr}${addSubDecimals ? `، ${addSubDecimalPlaces} عشري` : ''}) • ${qCount} سؤال / ${tSec}ث`,
+        labelEn: `Add & Sub (${safeNumbers} Rows × ${safeDigits}D, ${formulaLabelEn}${addSubDecimals ? `, ${addSubDecimalPlaces} Dec` : ''}) • ${qCount} Qs / ${durEn}`,
+        labelAr: `جمع وطرح (${safeNumbers} أرقام × ${safeDigits} خانات، ${formulaLabelAr}${addSubDecimals ? `، ${addSubDecimalPlaces} عشري` : ''}) • ${qCount} سؤال / ${durAr}`,
         selectionMode
       };
     }
@@ -185,8 +191,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
           hasDecimals: multDecimals,
           decimalPlaces: multDecimals ? multDecimalPlaces : 0
         },
-        labelEn: `Multiplication (${d1}D × ${d2}D${multDecimals ? `, ${multDecimalPlaces} Dec` : ''}) • ${qCount} Qs / ${tSec}s`,
-        labelAr: `ضرب (${d1}×${d2} خانات${multDecimals ? `، ${multDecimalPlaces} عشري` : ''}) • ${qCount} سؤال / ${tSec}ث`,
+        labelEn: `Multiplication (${d1}D × ${d2}D${multDecimals ? `, ${multDecimalPlaces} Dec` : ''}) • ${qCount} Qs / ${durEn}`,
+        labelAr: `ضرب (${d1}×${d2} خانات${multDecimals ? `، ${multDecimalPlaces} عشري` : ''}) • ${qCount} سؤال / ${durAr}`,
         selectionMode
       };
     }
@@ -206,8 +212,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
           hasDecimals: divDecimals,
           decimalPlaces: divDecimals ? divDecimalPlaces : 0
         },
-        labelEn: `Division (${div1}D ÷ ${div2}D${divDecimals ? `, ${divDecimalPlaces} Dec` : ''}) • ${qCount} Qs / ${tSec}s`,
-        labelAr: `قسمة (${div1}÷${div2} خانات${divDecimals ? `، ${divDecimalPlaces} عشري` : ''}) • ${qCount} سؤال / ${tSec}ث`,
+        labelEn: `Division (${div1}D ÷ ${div2}D${divDecimals ? `, ${divDecimalPlaces} Dec` : ''}) • ${qCount} Qs / ${durEn}`,
+        labelAr: `قسمة (${div1}÷${div2} خانات${divDecimals ? `، ${divDecimalPlaces} عشري` : ''}) • ${qCount} سؤال / ${durAr}`,
         selectionMode
       };
     }
@@ -247,8 +253,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
         divDecimalPlaces: divDecimals ? divDecimalPlaces : 0,
         timeLimitSeconds: tSec
       },
-      labelEn: `Mixed Arena (${incAdd ? `${addSubNumbers}×${addSubDigits}D± ` : ''}${incMult ? `${multDigits1}×${multDigits2}D× ` : ''}${incDiv ? `${safeDiv1}÷${safeDiv2}D` : ''}) • ${qCount} Qs / ${tSec}s`,
-      labelAr: `تحدي شامل (${incAdd ? `${addSubNumbers}×${addSubDigits} جمع ` : ''}${incMult ? `${multDigits1}×${multDigits2} ضرب ` : ''}${incDiv ? `${safeDiv1}÷${safeDiv2} قسمة` : ''}) • ${qCount} سؤال / ${tSec}ث`,
+      labelEn: `Mixed Arena (${incAdd ? `${addSubNumbers}×${addSubDigits}D± ` : ''}${incMult ? `${multDigits1}×${multDigits2}D× ` : ''}${incDiv ? `${safeDiv1}÷${safeDiv2}D` : ''}) • ${qCount} Qs / ${durEn}`,
+      labelAr: `تحدي شامل (${incAdd ? `${addSubNumbers}×${addSubDigits} جمع ` : ''}${incMult ? `${multDigits1}×${multDigits2} ضرب ` : ''}${incDiv ? `${safeDiv1}÷${safeDiv2} قسمة` : ''}) • ${qCount} سؤال / ${durAr}`,
       selectionMode
     };
   };
@@ -256,7 +262,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
   const handleSendChallenge = () => {
     if (!selectedTarget) return;
     sounds.playUnlock();
-    const safeWager = Math.max(1000, Math.floor(wagerCoins || 1000));
+    const safeWager = Math.max(200, Math.floor(wagerCoins || 200));
     sendInvite({
       targetClientId: selectedTarget.clientId,
       wagerType,
@@ -284,8 +290,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
           </h1>
           <p className="text-xs sm:text-sm font-semibold text-neutral-300 max-w-xl">
             {t(
-              'Pick any online player right now! Wager at least 1,000 coins or put your football star card on the line — winner takes all!',
-              'اختر أي لاعب فاتح الموقع الآن! راهن بـ 1,000 عملة على الأقل أو راهن على بطاقة لاعبك — والفائز يأخذ كل شيء!'
+              'Pick any online player right now! Wager at least 200 coins or put your football star card on the line — winner takes all!',
+              'اختر أي لاعب فاتح الموقع الآن! راهن بـ 200 عملة على الأقل أو راهن على بطاقة لاعبك — والفائز يأخذ كل شيء!'
             )}
           </p>
         </div>
@@ -345,8 +351,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
               </h2>
               <p className="text-xs font-bold text-neutral-500">
                 {t(
-                  'Select an online challenger to set up a coin wager (min 1,000) or player card duel.',
-                  'اختر أي منافس متصل لبدء تحدي عملات (أقل شيء 1,000) أو تحدي على بطاقة لاعب.'
+                  'Select an online challenger to set up a coin wager (min 200) or player card duel.',
+                  'اختر أي منافس متصل لبدء تحدي عملات (أقل شيء 200) أو تحدي على بطاقة لاعب.'
                 )}
               </p>
             </div>
@@ -632,7 +638,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                   >
                     <Coins className="w-5 h-5 text-amber-600 mb-1" />
                     <span className="font-black text-xs text-neutral-900 block">{t('Coins Wager', 'رهان الكوينز')}</span>
-                    <span className="text-[10px] font-bold text-neutral-600">{t('Min 1,000 coins each', 'أقل شيء 1,000 لكل لاعب')}</span>
+                    <span className="text-[10px] font-bold text-neutral-600">{t('Min 200 coins each', 'أقل شيء 200 لكل لاعب')}</span>
                   </button>
 
                   <button
@@ -656,7 +662,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                 {wagerType === 'coins' ? (
                   <div className="p-3.5 bg-amber-50 border-2 border-amber-300 rounded-2xl space-y-2.5">
                     <div className="flex flex-wrap gap-1.5">
-                      {[1000, 2000, 5000, 10000].map((amt) => (
+                      {[200, 500, 1000, 2500, 5000].map((amt) => (
                         <button
                           key={amt}
                           type="button"
@@ -672,20 +678,20 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                       ))}
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-black text-neutral-800">{t('Custom (min 1,000):', 'مبلغ مخصص (أقل شيء 1000):')}</span>
+                      <span className="text-xs font-black text-neutral-800">{t('Custom (min 200):', 'مبلغ مخصص (أقل شيء 200):')}</span>
                       <input
                         type="number"
-                        min={1000}
-                        step={500}
+                        min={200}
+                        step={50}
                         value={wagerCoins}
-                        onChange={(e) => setWagerCoins(Math.max(1000, Number(e.target.value) || 1000))}
+                        onChange={(e) => setWagerCoins(Math.max(200, Number(e.target.value) || 200))}
                         className="w-28 px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black"
                       />
                     </div>
                     <p className="text-[11px] font-bold text-amber-900">
                       {t(
-                        `Both players put up 🪙 ${Math.max(1000, wagerCoins).toLocaleString()} coins. Winner takes 🪙 ${(Math.max(1000, wagerCoins) * 2).toLocaleString()}!`,
-                        `كل لاعب يدخل بـ 🪙 ${Math.max(1000, wagerCoins).toLocaleString()} عملة. الفائز يأخذ 🪙 ${(Math.max(1000, wagerCoins) * 2).toLocaleString()}!`
+                        `Both players put up 🪙 ${Math.max(200, wagerCoins).toLocaleString()} coins. Winner takes 🪙 ${(Math.max(200, wagerCoins) * 2).toLocaleString()}!`,
+                        `كل لاعب يدخل بـ 🪙 ${Math.max(200, wagerCoins).toLocaleString()} عملة. الفائز يأخذ 🪙 ${(Math.max(200, wagerCoins) * 2).toLocaleString()}!`
                       )}
                     </p>
                   </div>
@@ -1093,46 +1099,91 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                     </div>
                   )}
 
-                  {selectionMode === 'challenger-pick' && (
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <div>
-                        <span className="text-[10px] font-black text-neutral-600 block mb-1">{t('Questions', 'عدد الأسئلة')}</span>
-                        <div className="flex gap-1">
-                          {[5, 10, 15, 20].map((q) => (
-                            <button
-                              key={q}
-                              type="button"
-                              onClick={() => setQuestionCount(q)}
-                              className={`flex-1 py-1.5 rounded-lg border text-xs font-black cursor-pointer ${
-                                questionCount === q ? 'bg-neutral-900 text-white border-neutral-900' : 'bg-white border-neutral-300'
-                              }`}
-                            >
-                              {q}
-                            </button>
-                          ))}
+                    <div className="p-3 bg-white border-2 border-neutral-900 rounded-2xl space-y-3">
+                      {selectionMode === 'dual-pick' && (
+                        <p className="text-[11px] font-bold text-sky-700">
+                          {t(
+                            'Suggested Questions & Minutes (opponent can confirm or edit before starting):',
+                            'الأسئلة والوقت المقترح (المنافس يقدر يأكده أو يعدله قبل البدء):'
+                          )}
+                        </p>
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {/* Open Question Count */}
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-black text-neutral-800 block">
+                            {t('Questions Count (Pick any number):', 'عدد المسائل (اختار براحتك):')}
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={500}
+                            value={questionCountStr}
+                            onChange={(e) => setQuestionCountStr(e.target.value)}
+                            onBlur={() => setQuestionCountStr(String(parsedQuestionCount))}
+                            className="w-full px-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-900"
+                            placeholder="10"
+                          />
+                          <div className="flex flex-wrap gap-1">
+                            {[5, 10, 20, 30, 50].map((q) => (
+                              <button
+                                key={q}
+                                type="button"
+                                onClick={() => setQuestionCountStr(String(q))}
+                                className={`px-2 py-1 rounded-lg border text-[11px] font-mono font-black cursor-pointer ${
+                                  parsedQuestionCount === q
+                                    ? 'bg-neutral-900 text-amber-300 border-neutral-900'
+                                    : 'bg-neutral-100 text-neutral-800 border-neutral-300'
+                                }`}
+                              >
+                                {q}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-black text-neutral-600 block mb-1 flex items-center gap-1">
-                          <Clock className="w-3 h-3" /> {t('Timer', 'الوقت')}
-                        </span>
-                        <div className="flex gap-1">
-                          {[60, 90, 120].map((s) => (
-                            <button
-                              key={s}
-                              type="button"
-                              onClick={() => setTimeLimitSeconds(s)}
-                              className={`flex-1 py-1.5 rounded-lg border text-xs font-black cursor-pointer ${
-                                timeLimitSeconds === s ? 'bg-neutral-900 text-white border-neutral-900' : 'bg-white border-neutral-300'
-                              }`}
-                            >
-                              {s}s
-                            </button>
-                          ))}
+
+                        {/* Open Time Limit in Minutes */}
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-black text-neutral-800 flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-rose-600" />
+                            <span>{t('Time in Minutes (0 = Open / No Limit):', 'الوقت بالدقائق (0 = وقت مفتوح):')}</span>
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={180}
+                            step={0.5}
+                            value={timeMinutesStr}
+                            onChange={(e) => setTimeMinutesStr(e.target.value)}
+                            onBlur={() => setTimeMinutesStr(String(parsedTimeMinutes))}
+                            className="w-full px-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-900"
+                            placeholder="2"
+                          />
+                          <div className="flex flex-wrap gap-1">
+                            {[
+                              { val: 0, label: t('∞ Open', '∞ مفتوح') },
+                              { val: 1, label: t('1m', '1د') },
+                              { val: 2, label: t('2m', '2د') },
+                              { val: 5, label: t('5m', '5د') },
+                              { val: 10, label: t('10m', '10د') }
+                            ].map((opt) => (
+                              <button
+                                key={opt.val}
+                                type="button"
+                                onClick={() => setTimeMinutesStr(String(opt.val))}
+                                className={`px-2 py-1 rounded-lg border text-[11px] font-mono font-black cursor-pointer ${
+                                  parsedTimeMinutes === opt.val
+                                    ? 'bg-neutral-900 text-amber-300 border-neutral-900'
+                                    : 'bg-neutral-100 text-neutral-800 border-neutral-300'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  )}
                 </div>
               )}
 
@@ -1141,15 +1192,15 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                 type="button"
                 onClick={handleSendChallenge}
                 disabled={
-                  (wagerType === 'coins' && ((user?.coins ?? 0) < Math.max(1000, wagerCoins) || selectedTarget.coins < Math.max(1000, wagerCoins))) ||
+                  (wagerType === 'coins' && ((user?.coins ?? 0) < Math.max(200, wagerCoins) || selectedTarget.coins < Math.max(200, wagerCoins))) ||
                   (wagerType === 'character' && (!selectedCardId || selectedTarget.unlockedCharacters.length === 0))
                 }
                 className="w-full py-3.5 bg-rose-500 hover:bg-rose-600 disabled:bg-neutral-200 disabled:text-neutral-400 text-white border-2 border-neutral-900 rounded-2xl font-black text-sm uppercase shadow-[0_4px_0_0_#171717] cursor-pointer flex items-center justify-center gap-2"
               >
                 <Swords className="w-4 h-4" />
                 <span>
-                  {wagerType === 'coins' && selectedTarget.coins < Math.max(1000, wagerCoins)
-                    ? t(`${selectedTarget.nickname} needs ${Math.max(1000, wagerCoins).toLocaleString()} coins`, `${selectedTarget.nickname} لا يملك الكوينز الكافية`)
+                  {wagerType === 'coins' && selectedTarget.coins < Math.max(200, wagerCoins)
+                    ? t(`${selectedTarget.nickname} needs ${Math.max(200, wagerCoins).toLocaleString()} coins`, `${selectedTarget.nickname} لا يملك الكوينز الكافية`)
                     : wagerType === 'character' && selectedTarget.unlockedCharacters.length === 0
                     ? t(`${selectedTarget.nickname} has no player cards`, `${selectedTarget.nickname} لا يملك أي بطاقات`)
                     : t('Send 1v1 Challenge!', 'إرسال التحدي الآن!')}

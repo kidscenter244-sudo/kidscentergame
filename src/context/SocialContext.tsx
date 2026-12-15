@@ -843,6 +843,7 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const clean = identifier.trim();
       if (!clean) return null;
       const lower = clean.toLowerCase();
+      const lowerFallbackName = (fallbackName || '').trim().toLowerCase();
       const activeUser = userRef.current;
       const activeRoster = studentRosterRef.current;
 
@@ -851,12 +852,15 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       const findRosterProfile = (list: StudentRosterRecord[]): PublicPlayerProfile | null => {
-        const rosterMatch = list.find(
+        let rosterMatch = list.find(
           (r) =>
             r.email.toLowerCase() === lower ||
             r.id.toLowerCase() === lower ||
             r.socialOutbox?.email?.toLowerCase() === lower
         );
+        if (!rosterMatch && lowerFallbackName) {
+          rosterMatch = list.find((r) => r.name.trim().toLowerCase() === lowerFallbackName);
+        }
         if (!rosterMatch) return null;
         const counts = extractCounts(rosterMatch);
         return {
@@ -903,68 +907,72 @@ export const SocialProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return cachedMatch;
       }
 
-      if (publicProfileRpcAvailableRef.current === false) {
-        const fresh = await Promise.race([
-          refreshStudentRoster(),
-          new Promise<StudentRosterRecord[]>((resolve) => window.setTimeout(() => resolve([]), 4000))
-        ]);
-        return findRosterProfile(fresh);
-      }
-
-      try {
-        const rpcRes = await Promise.race([
-          supabase.rpc('get_public_player_profile', { p_identifier: clean }),
-          new Promise<{ data: null; error: { message: string } }>((resolve) =>
-            window.setTimeout(() => resolve({ data: null, error: { message: 'timeout' } }), 3500)
-          )
-        ]);
-        const { data, error } = rpcRes;
-        if (!error && data) {
-          publicProfileRpcAvailableRef.current = true;
-          const row = Array.isArray(data) ? data[0] : data;
-          if (row) {
-            const stats = row.stats && typeof row.stats === 'object' ? row.stats : {};
-            const unlockedRaw = Array.isArray(row.unlocked_characters) ? row.unlocked_characters : [];
-            const counts = extractCounts({
-              unlockedCharacters: unlockedRaw,
-              characterCounts: row.character_counts,
-              stats
-            });
-            const unlocked = Object.keys(counts);
-            const totalSolved = Number(row.total_solved ?? stats.totalSolved ?? 0);
-            const totalCorrect = Number(row.total_correct ?? stats.totalCorrect ?? 0);
-            return {
-              id: String(row.id || clean),
-              email: String(row.email || stats?.socialOutbox?.email || lower).toLowerCase(),
-              nickname: String(row.nickname || fallbackName || 'Player'),
-              coins: Number(row.coins ?? 0),
-              accuracy: Number(
-                row.accuracy ?? (totalSolved > 0 ? Math.round((totalCorrect / totalSolved) * 100) : 100)
-              ),
-              totalSolved,
-              totalCorrect,
-              bestStreak: Number(row.best_streak ?? stats.bestStreak ?? 0),
-              dailyStreak: Number(row.daily_streak ?? stats.dailyStreak ?? 0),
-              duelWins: Number(row.duel_wins ?? stats.duelWins ?? 0),
-              duelLosses: Number(row.duel_losses ?? stats.duelLosses ?? 0),
-              equippedCharacterId: String(row.equipped_character_id || unlocked[0] || ''),
-              unlockedCharacters: unlocked,
-              characterCounts: counts,
-              squad: normalizeSquad(row.squad || stats.squad, counts)
-            };
-          }
-        } else if (error && isMissingSupabaseSocialError(error)) {
-          publicProfileRpcAvailableRef.current = false;
+      const fetchWithTimeout = async <T,>(promise: PromiseLike<T>, ms: number, fallback: T): Promise<T> => {
+        let timerId: number | undefined;
+        try {
+          return await Promise.race([
+            Promise.resolve(promise).catch(() => fallback),
+            new Promise<T>((resolve) => {
+              timerId = window.setTimeout(() => resolve(fallback), ms);
+            })
+          ]);
+        } finally {
+          if (timerId !== undefined) window.clearTimeout(timerId);
         }
-      } catch (e) {
-        console.warn('get_public_player_profile RPC fallback:', e);
+      };
+
+      if (publicProfileRpcAvailableRef.current !== false) {
+        try {
+          const rpcRes = await fetchWithTimeout(
+            supabase.rpc('get_public_player_profile', { p_identifier: clean }),
+            3000,
+            { data: null, error: { message: 'timeout' } } as any
+          );
+          const { data, error } = rpcRes || { data: null, error: null };
+          if (!error && data) {
+            publicProfileRpcAvailableRef.current = true;
+            const row = Array.isArray(data) ? data[0] : data;
+            if (row) {
+              const stats = row.stats && typeof row.stats === 'object' ? row.stats : {};
+              const unlockedRaw = Array.isArray(row.unlocked_characters) ? row.unlocked_characters : [];
+              const counts = extractCounts({
+                unlockedCharacters: unlockedRaw,
+                characterCounts: row.character_counts,
+                stats
+              });
+              const unlocked = Object.keys(counts);
+              const totalSolved = Number(row.total_solved ?? stats.totalSolved ?? 0);
+              const totalCorrect = Number(row.total_correct ?? stats.totalCorrect ?? 0);
+              return {
+                id: String(row.id || clean),
+                email: String(row.email || stats?.socialOutbox?.email || lower).toLowerCase(),
+                nickname: String(row.nickname || fallbackName || 'Player'),
+                coins: Number(row.coins ?? 0),
+                accuracy: Number(
+                  row.accuracy ?? (totalSolved > 0 ? Math.round((totalCorrect / totalSolved) * 100) : 100)
+                ),
+                totalSolved,
+                totalCorrect,
+                bestStreak: Number(row.best_streak ?? stats.bestStreak ?? 0),
+                dailyStreak: Number(row.daily_streak ?? stats.dailyStreak ?? 0),
+                duelWins: Number(row.duel_wins ?? stats.duelWins ?? 0),
+                duelLosses: Number(row.duel_losses ?? stats.duelLosses ?? 0),
+                equippedCharacterId: String(row.equipped_character_id || unlocked[0] || ''),
+                unlockedCharacters: unlocked,
+                characterCounts: counts,
+                squad: normalizeSquad(row.squad || stats.squad, counts)
+              };
+            }
+          } else if (error && isMissingSupabaseSocialError(error)) {
+            publicProfileRpcAvailableRef.current = false;
+          }
+        } catch (e) {
+          console.warn('get_public_player_profile RPC fallback:', e);
+        }
       }
 
-      const fresh = await Promise.race([
-        refreshStudentRoster(),
-        new Promise<StudentRosterRecord[]>((resolve) => window.setTimeout(() => resolve([]), 4000))
-      ]);
-      return findRosterProfile(fresh);
+      const fresh = await fetchWithTimeout(refreshStudentRoster(), 3200, [] as StudentRosterRecord[]);
+      return findRosterProfile(fresh.length > 0 ? fresh : studentRosterRef.current);
     },
     [myUid, refreshStudentRoster]
   );

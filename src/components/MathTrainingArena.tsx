@@ -9,7 +9,7 @@ import { sounds } from '../utils/audio';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { CHARACTERS, getPlayerPhotoUrl } from '../data/characters';
-import { Plus, Minus, X, Divide, Play, Clock, Hash, Layers, Flame } from 'lucide-react';
+import { Plus, Minus, X, Divide, Play, Clock, Hash, Layers, Flame, Zap, Trophy, Gift } from 'lucide-react';
 
 interface MathTrainingArenaProps {
   onStartQuiz: (
@@ -17,9 +17,10 @@ interface MathTrainingArenaProps {
     settings: AddSubSettings | MultiplicationSettings | DivisionSettings | MixedSettings,
     categoryName: string
   ) => void;
+  onQuickNavigate?: (tab: 'matchday' | 'missions') => void;
 }
 
-export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQuiz }) => {
+export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQuiz, onQuickNavigate }) => {
   const { user } = useAuth();
   const { t } = useLanguage();
   const equippedId = user?.equippedCharacterId || user?.unlockedCharacters?.[0] || '';
@@ -253,12 +254,12 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Active Equipped Player Card */}
-      <div className="bg-white border-2 border-neutral-900 rounded-3xl p-4 sm:p-5 shadow-[0_6px_0_0_#171717] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 border-2 border-neutral-900 dark:border-slate-700 rounded-3xl p-4 sm:p-5 shadow-[0_6px_0_0_#171717] dark:shadow-none flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           {equippedHero ? (
             <>
-              <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border-2 border-neutral-900 overflow-hidden bg-neutral-900 shadow-sm shrink-0">
-                <img src={getPlayerPhotoUrl(equippedHero)} alt={equippedHero.name} className="w-full h-full object-cover object-top" />
+              <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border-2 border-neutral-900 dark:border-amber-400/70 overflow-hidden bg-neutral-900 shadow-sm shrink-0">
+                <img src={getPlayerPhotoUrl(equippedHero)} alt={equippedHero.name} referrerPolicy="no-referrer" className="w-full h-full object-cover object-top" />
                 {equippedHero.hasBallonDor && (
                   <span className="absolute bottom-0 right-0 bg-amber-400 text-neutral-950 text-[10px] font-black px-1 rounded-tl border-t border-l border-neutral-900">
                     🏆
@@ -266,72 +267,100 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                 )}
               </div>
               <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-black uppercase text-amber-700 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md">
-                    {t('Your Equipped Champion', 'بطلك المجهّز')}
-                  </span>
-                  <span className="text-[11px] font-mono font-bold text-neutral-500">{equippedHero.tier}</span>
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-700 dark:text-amber-300">
+                  <span>{t('Equipped Champion', 'بطلك المجهّز')}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-neutral-500 dark:text-slate-400">{equippedHero.tier}</span>
                 </div>
-                <h2 className="text-base sm:text-lg font-black text-neutral-900 mt-0.5 leading-tight">{equippedHero.name}</h2>
+                <h2 className="text-base sm:text-lg font-black text-neutral-900 dark:text-white mt-0.5 leading-tight">{equippedHero.name}</h2>
                 {equippedHero.ballonDorPower ? (
-                  <p className="text-xs font-bold text-neutral-600 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                    <span className="text-neutral-500 font-semibold">{t('Special Perk:', 'الميزة الخاصة:')}</span>
-                    <span className="text-amber-800 font-black">{equippedHero.ballonDorPower.name}</span>
-                    <span className="text-[10px] bg-amber-50 text-amber-900 border border-amber-300 px-1.5 py-0.2 rounded font-mono">
-                      {equippedHero.ballonDorPower.badge}
+                  <p className="text-xs font-bold text-neutral-600 dark:text-slate-300 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                    <span>{t('Perk:', 'الميزة:')}</span>
+                    <span className="text-amber-700 dark:text-amber-300 font-black">{equippedHero.ballonDorPower.name}</span>
+                    <span className="font-mono text-[11px] text-neutral-500 dark:text-slate-400">
+                      ({equippedHero.ballonDorPower.badge})
                     </span>
                   </p>
                 ) : (
-                  <p className="text-xs font-semibold text-neutral-500 mt-0.5">
-                    {t('Standard Champion • Ready for Math Challenges', 'بطل جاهز لتحديات الحساب الذهني')}
+                  <p className="text-xs font-semibold text-neutral-500 dark:text-slate-400 mt-0.5">
+                    {t('Ready for Mental Math & Champions Cup Matches', 'جاهز لتحديات الحساب ودوري الأبطال')}
                   </p>
                 )}
               </div>
             </>
           ) : (
             <div className="flex items-center gap-3">
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border-2 border-dashed border-neutral-400 bg-neutral-100 flex items-center justify-center text-2xl">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border-2 border-dashed border-neutral-400 dark:border-slate-600 bg-neutral-100 dark:bg-slate-800 flex items-center justify-center text-2xl">
                 ⚽
               </div>
               <div>
-                <span className="text-[10px] font-black uppercase text-neutral-500 bg-neutral-100 border border-neutral-300 px-2 py-0.5 rounded-md">
-                  {t('No Player Equipped', 'لا يوجد لاعب مجهّز')}
-                </span>
-                <h2 className="text-base sm:text-lg font-black text-neutral-900 mt-1">
+                <p className="text-xs font-bold text-neutral-500 dark:text-slate-400">
+                  {t('Starter Slot', 'البطل الأساسي')}
+                </p>
+                <h2 className="text-base sm:text-lg font-black text-neutral-900 dark:text-white">
                   {t('Choose Your First Player', 'اختر أول لاعب لك')}
                 </h2>
-                <p className="text-xs font-semibold text-neutral-500 mt-0.5">
+                <p className="text-xs font-semibold text-neutral-500 dark:text-slate-400 mt-0.5">
                   {t(
-                    'Visit the Players Locker and unlock a player to represent you in the arena.',
-                    'اجمع العملات وافتح لاعبك الأول من خزنة اللاعبين ليمثلك في الساحة.'
+                    'Unlock a player in Packs or Stars to represent your club.',
+                    'افتح لاعباً من الباكات أو خزنة اللاعبين ليمثلك في الساحة.'
                   )}
                 </p>
               </div>
             </div>
           )}
         </div>
-        <div className="flex items-center gap-3 self-end sm:self-center">
-          <div className="bg-amber-50 border-2 border-neutral-900 px-3.5 py-1.5 rounded-2xl font-mono text-center shadow-xs">
-            <span className="text-[9px] font-black uppercase text-amber-800 block">
-              {t('Bank Balance', 'رصيد العملات')}
+
+        <div className="flex flex-wrap items-center gap-2 self-end lg:self-center">
+          {onQuickNavigate && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playKeyClick();
+                  onQuickNavigate('matchday');
+                }}
+                className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 border-2 border-neutral-900 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-[0_3px_0_0_#171717] active:translate-y-0.5 whitespace-nowrap"
+              >
+                <Trophy className="w-3.5 h-3.5" />
+                <span>{t('Champions League', 'دوري الأبطال')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playKeyClick();
+                  onQuickNavigate('missions');
+                }}
+                className="px-3.5 py-2 bg-amber-400 hover:bg-amber-300 text-neutral-950 border-2 border-neutral-900 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-[0_3px_0_0_#171717] active:translate-y-0.5 whitespace-nowrap"
+              >
+                <Gift className="w-3.5 h-3.5" />
+                <span>{t('Spin & Missions', 'عجلة الحظ والمهام')}</span>
+              </button>
+            </>
+          )}
+          <div className="bg-amber-50 dark:bg-slate-800 border-2 border-neutral-900 dark:border-amber-400/60 px-3.5 py-1.5 rounded-2xl font-mono text-center">
+            <span className="text-[9px] font-black uppercase text-amber-800 dark:text-amber-300 block">
+              {t('Balance', 'الرصيد')}
             </span>
-            <span className="text-sm font-black text-amber-950" dir="ltr">
-              🪙 {user?.coins ?? 0}
+            <span className="text-sm font-black text-amber-950 dark:text-white" dir="ltr">
+              🪙 {(user?.coins ?? 0).toLocaleString()}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Mode Switcher Pill */}
+      {/* Mode Switcher */}
       <div className="flex justify-center">
-        <div className="bg-white border-2 border-neutral-900 rounded-2xl p-1.5 shadow-[0_4px_0_0_#171717] flex items-center gap-1.5">
+        <div className="bg-white dark:bg-slate-900 border-2 border-neutral-900 dark:border-slate-700 rounded-2xl p-1.5 shadow-[0_4px_0_0_#171717] dark:shadow-none flex items-center gap-1.5">
           <button
             onClick={() => {
               sounds.playKeyClick();
               setArenaMode('single');
             }}
             className={`px-5 py-2 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer flex items-center gap-2 ${
-              arenaMode === 'single' ? 'bg-neutral-900 text-white shadow-sm' : 'text-neutral-700 hover:bg-neutral-100'
+              arenaMode === 'single'
+                ? 'bg-neutral-900 dark:bg-emerald-500 text-white dark:text-neutral-950 shadow-sm'
+                : 'text-neutral-700 dark:text-slate-300 hover:bg-neutral-100 dark:hover:bg-slate-800'
             }`}
           >
             <span>⚡ {t('Single Operation Arena', 'ساحة العملية الواحدة')}</span>
@@ -343,7 +372,9 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
               setArenaMode('mixed');
             }}
             className={`px-5 py-2 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer flex items-center gap-2 ${
-              arenaMode === 'mixed' ? 'bg-amber-400 text-neutral-900 shadow-sm' : 'text-neutral-700 hover:bg-neutral-100'
+              arenaMode === 'mixed'
+                ? 'bg-amber-400 text-neutral-900 shadow-sm'
+                : 'text-neutral-700 dark:text-slate-300 hover:bg-neutral-100 dark:hover:bg-slate-800'
             }`}
           >
             <Flame className="w-4 h-4 fill-amber-500 text-neutral-900" />

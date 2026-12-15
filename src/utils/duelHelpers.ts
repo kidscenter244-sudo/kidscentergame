@@ -80,6 +80,20 @@ export const MYSTERY_WHEEL_PRESETS: DuelExamConfig[] = [
   }
 ];
 
+const formatDurationEn = (sec: number): string => {
+  if (!sec || sec <= 0) return 'Open Time';
+  if (sec % 60 === 0) return `${sec / 60}m`;
+  if (sec > 60) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+  return `${sec}s`;
+};
+
+const formatDurationAr = (sec: number): string => {
+  if (!sec || sec <= 0) return 'وقت مفتوح';
+  if (sec % 60 === 0) return `${sec / 60} د`;
+  if (sec > 60) return `${Math.floor(sec / 60)}د ${sec % 60}ث`;
+  return `${sec}ث`;
+};
+
 export function resolveFinalDuelExamConfig(
   examConfig: DuelExamConfig,
   opponentDraft?: { questionCount: number; timeLimitSeconds: number }
@@ -90,8 +104,9 @@ export function resolveFinalDuelExamConfig(
     const chosen = MYSTERY_WHEEL_PRESETS[Math.floor(Math.random() * MYSTERY_WHEEL_PRESETS.length)];
     finalExam = { ...chosen };
   } else if (finalExam.selectionMode === 'dual-pick' && opponentDraft) {
-    const qCount = Math.max(5, Math.min(20, Number(opponentDraft.questionCount) || finalExam.questionCount));
-    const tSec = Math.max(30, Math.min(240, Number(opponentDraft.timeLimitSeconds) || finalExam.timeLimitSeconds));
+    const qCount = Math.max(1, Math.min(500, Math.floor(Number(opponentDraft.questionCount) || finalExam.questionCount || 10)));
+    const rawSec = Number(opponentDraft.timeLimitSeconds);
+    const tSec = Number.isFinite(rawSec) && rawSec >= 0 ? Math.min(10800, Math.round(rawSec)) : (finalExam.timeLimitSeconds || 0);
     finalExam.questionCount = qCount;
     finalExam.timeLimitSeconds = tSec;
     const s: any = { ...(finalExam.settings || {}) };
@@ -109,8 +124,8 @@ export function resolveFinalDuelExamConfig(
       s.timeLimitSeconds = tSec;
     }
     finalExam.settings = s;
-    finalExam.labelEn = `${finalExam.labelEn.split('•')[0].trim()} • ${qCount} Qs / ${tSec}s`;
-    finalExam.labelAr = `${finalExam.labelAr.split('•')[0].trim()} • ${qCount} سؤال / ${tSec}ث`;
+    finalExam.labelEn = `${finalExam.labelEn.split('•')[0].trim()} • ${qCount} Qs / ${formatDurationEn(tSec)}`;
+    finalExam.labelAr = `${finalExam.labelAr.split('•')[0].trim()} • ${qCount} سؤال / ${formatDurationAr(tSec)}`;
   }
 
   const problems = generateQuizProblems(finalExam.type, finalExam.settings as any);

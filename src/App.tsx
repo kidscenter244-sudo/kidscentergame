@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { DuelProvider } from './context/DuelContext';
 import { SocialProvider } from './context/SocialContext';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { AuthGate } from './components/AuthGate';
 import { Navbar, AppNavTab } from './components/Navbar';
 import { MathTrainingArena } from './components/MathTrainingArena';
@@ -68,6 +69,12 @@ const PlayerProfileModal = lazy(() =>
 const AuthModal = lazy(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
 );
+const MatchdayArena = lazy(() =>
+  import('./components/MatchdayArena').then((m) => ({ default: m.MatchdayArena }))
+);
+const MissionsWheelPage = lazy(() =>
+  import('./components/MissionsWheelPage').then((m) => ({ default: m.MissionsWheelPage }))
+);
 
 const LazyFallback = () => (
   <div className="py-12 flex items-center justify-center">
@@ -76,7 +83,7 @@ const LazyFallback = () => (
 );
 
 function MainAppContent() {
-  const { user, saveSession, isTeacher, logout } = useAuth();
+  const { user, isAuthInitializing, saveSession, isTeacher, logout } = useAuth();
   const { lang, toggleLang, t } = useLanguage();
 
   const [hasPassedAuthGate, setHasPassedAuthGate] = useState<boolean>(() => {
@@ -86,11 +93,16 @@ function MainAppContent() {
   });
 
   useEffect(() => {
+    if (user) {
+      setHasPassedAuthGate(true);
+      localStorage.setItem('kids_center_passed_gate', 'true');
+      return;
+    }
     const email = localStorage.getItem('kids_center_active_email');
-    if (!user && !email) {
+    if (!email && !isAuthInitializing) {
       setHasPassedAuthGate(false);
     }
-  }, [user]);
+  }, [user, isAuthInitializing]);
 
   const [showCinematicSplash, setShowCinematicSplash] = useState<boolean>(() => {
     return localStorage.getItem('kids_center_saw_splash') !== 'true';
@@ -111,7 +123,9 @@ function MainAppContent() {
   const handleAuthGateSuccess = () => {
     setHasPassedAuthGate(true);
     localStorage.setItem('kids_center_passed_gate', 'true');
-    setShowCinematicSplash(true);
+    if (localStorage.getItem('kids_center_saw_splash') !== 'true') {
+      setShowCinematicSplash(true);
+    }
   };
 
   const handleCinematicSplashComplete = () => {
@@ -149,6 +163,17 @@ function MainAppContent() {
     setCurrentSessionSummary(null);
     setActiveTab('locker');
   };
+
+  if (isAuthInitializing && !user) {
+    return (
+      <div className="fixed inset-0 z-50 bg-neutral-950 text-white flex flex-col items-center justify-center p-6 gap-4">
+        <div className="w-12 h-12 border-4 border-amber-400 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm font-black text-amber-300 text-center">
+          {t('Loading your account automatically...', 'جاري فتح حسابك تلقائياً...')}
+        </p>
+      </div>
+    );
+  }
 
   if (!hasPassedAuthGate || !user) {
     return <AuthGate onSuccess={handleAuthGateSuccess} />;
@@ -225,7 +250,7 @@ function MainAppContent() {
   }
 
   return (
-    <div className="min-h-screen bg-neutral-50 flex flex-col font-sans selection:bg-amber-300 selection:text-neutral-900 pb-32 sm:pb-36 relative">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-neutral-900 dark:text-slate-100 flex flex-col font-sans selection:bg-amber-300 selection:text-neutral-900 pb-32 sm:pb-36 relative transition-colors duration-200">
       <AnimatedMathBackground />
 
       <Navbar activeTab={activeTab} setActiveTab={setActiveTab} />
@@ -243,7 +268,20 @@ function MainAppContent() {
           </Suspense>
         ) : (
           <Suspense fallback={<LazyFallback />}>
-            {activeTab === 'training' && <MathTrainingArena onStartQuiz={startQuiz} />}
+            {activeTab === 'training' && (
+              <MathTrainingArena
+                onStartQuiz={startQuiz}
+                onQuickNavigate={(tab) => setActiveTab(tab)}
+              />
+            )}
+
+            {activeTab === 'matchday' && (
+              <MatchdayArena onGoToSquad={() => setActiveTab('squad')} />
+            )}
+
+            {activeTab === 'missions' && (
+              <MissionsWheelPage onNavigateTab={(tab) => setActiveTab(tab)} />
+            )}
 
             {activeTab === 'rewards-guide' && (
               <ScoringGuide
@@ -327,14 +365,16 @@ function MainAppContent() {
 
 export default function App() {
   return (
-    <LanguageProvider>
-      <AuthProvider>
-        <SocialProvider>
-          <DuelProvider>
-            <MainAppContent />
-          </DuelProvider>
-        </SocialProvider>
-      </AuthProvider>
-    </LanguageProvider>
+    <ThemeProvider>
+      <LanguageProvider>
+        <AuthProvider>
+          <SocialProvider>
+            <DuelProvider>
+              <MainAppContent />
+            </DuelProvider>
+          </SocialProvider>
+        </AuthProvider>
+      </LanguageProvider>
+    </ThemeProvider>
   );
 }

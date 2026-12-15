@@ -35,11 +35,13 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
   const myAvatar = CHARACTERS.find((c) => c.id === me.equippedCharacterId);
   const oppAvatar = CHARACTERS.find((c) => c.id === opponent.equippedCharacterId);
 
+  const hasTimer = (match.examConfig.timeLimitSeconds || 0) > 0;
   const [currentIndex, setCurrentIndex] = useState(0);
   const [inputVal, setInputVal] = useState('');
   const [correctCount, setCorrectCount] = useState(0);
   const [feedback, setFeedback] = useState<{ isCorrect: boolean } | null>(null);
-  const [timeLeft, setTimeLeft] = useState(match.examConfig.timeLimitSeconds || 90);
+  const [timeLeft, setTimeLeft] = useState(hasTimer ? match.examConfig.timeLimitSeconds : 0);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [waitingForOpponent, setWaitingForOpponent] = useState(false);
 
   const startTimeRef = useRef(Date.now());
@@ -62,6 +64,10 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
 
   useEffect(() => {
     const timer = window.setInterval(() => {
+      if (!hasTimer) {
+        setElapsedSec((prev) => prev + 1);
+        return;
+      }
       setTimeLeft((prev) => {
         if (prev <= 1) {
           window.clearInterval(timer);
@@ -72,7 +78,7 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [match.matchId]);
+  }, [match.matchId, hasTimer]);
 
   useEffect(() => {
     setInputVal('');
@@ -130,12 +136,14 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
             </span>
             <span
               className={`px-2.5 py-1 rounded-xl font-mono flex items-center gap-1 ${
-                timeLeft <= 10 ? 'bg-rose-600 text-white animate-pulse' : 'bg-neutral-800 text-white'
+                hasTimer && timeLeft <= 10 ? 'bg-rose-600 text-white animate-pulse' : 'bg-neutral-800 text-white'
               }`}
               dir="ltr"
             >
               <Clock className="w-3.5 h-3.5" />
-              {Math.floor(timeLeft / 60)}:{String(timeLeft % 60).padStart(2, '0')}
+              {hasTimer
+                ? `${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, '0')}`
+                : `∞ ${Math.floor(elapsedSec / 60)}:${String(elapsedSec % 60).padStart(2, '0')}`}
             </span>
           </div>
 
@@ -329,15 +337,16 @@ export const DuelGlobalOverlays: React.FC = () => {
   } = useDuel();
 
   const [selectedOppCardId, setSelectedOppCardId] = useState<string>('');
-  const [oppQuestionCount, setOppQuestionCount] = useState<number>(10);
-  const [oppTimeSeconds, setOppTimeSeconds] = useState<number>(90);
+  const [oppQuestionStr, setOppQuestionStr] = useState<string>('10');
+  const [oppTimeMinutesStr, setOppTimeMinutesStr] = useState<string>('2');
 
   useEffect(() => {
     if (incomingInvite) {
       sounds.playStreak();
       setSelectedOppCardId(user?.equippedCharacterId || user?.unlockedCharacters?.[0] || '');
-      setOppQuestionCount(incomingInvite.examConfig.questionCount || 10);
-      setOppTimeSeconds(incomingInvite.examConfig.timeLimitSeconds || 90);
+      setOppQuestionStr(String(incomingInvite.examConfig.questionCount || 10));
+      const mins = (incomingInvite.examConfig.timeLimitSeconds ?? 120) / 60;
+      setOppTimeMinutesStr(String(Number.isInteger(mins) ? mins : Number(mins.toFixed(1))));
     }
   }, [incomingInvite?.inviteId, user?.equippedCharacterId]);
 
@@ -492,21 +501,31 @@ export const DuelGlobalOverlays: React.FC = () => {
                 </p>
 
                 {incomingInvite.examConfig.selectionMode === 'dual-pick' && (
-                  <div className="pt-2 border-t border-sky-200 space-y-2">
+                  <div className="pt-2 border-t border-sky-200 space-y-2.5">
                     <span className="text-xs font-black text-sky-950 block">
-                      {t('Your Turn to Pick Length & Timer:', 'دورك! اختر عدد الأسئلة والوقت:')}
+                      {t('Your Turn! Pick Any Questions & Minutes:', 'دورك! اختار عدد المسائل والوقت بالدقائق براحتك:')}
                     </span>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <span className="text-[10px] font-bold text-neutral-600 block mb-1">{t('Questions', 'الأسئلة')}</span>
-                        <div className="flex gap-1">
-                          {[5, 10, 15, 20].map((n) => (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-bold text-neutral-700 block">
+                          {t('Questions Count', 'عدد المسائل')}
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={500}
+                          value={oppQuestionStr}
+                          onChange={(e) => setOppQuestionStr(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black"
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          {[5, 10, 20, 30].map((n) => (
                             <button
                               key={n}
                               type="button"
-                              onClick={() => setOppQuestionCount(n)}
-                              className={`flex-1 py-1.5 rounded-lg border text-xs font-black cursor-pointer ${
-                                oppQuestionCount === n
+                              onClick={() => setOppQuestionStr(String(n))}
+                              className={`px-2 py-1 rounded-lg border text-[10px] font-black cursor-pointer ${
+                                Number(oppQuestionStr) === n
                                   ? 'bg-neutral-900 text-amber-300 border-neutral-900'
                                   : 'bg-white text-neutral-800 border-neutral-300'
                               }`}
@@ -516,21 +535,37 @@ export const DuelGlobalOverlays: React.FC = () => {
                           ))}
                         </div>
                       </div>
-                      <div>
-                        <span className="text-[10px] font-bold text-neutral-600 block mb-1">{t('Timer', 'الوقت')}</span>
-                        <div className="flex gap-1">
-                          {[60, 90, 120].map((sec) => (
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-bold text-neutral-700 block">
+                          {t('Minutes (0 = Open)', 'الدقائق (0 = وقت مفتوح)')}
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={180}
+                          step={0.5}
+                          value={oppTimeMinutesStr}
+                          onChange={(e) => setOppTimeMinutesStr(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black"
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          {[
+                            { val: 0, label: t('∞', 'مفتوح') },
+                            { val: 1, label: t('1m', '1د') },
+                            { val: 2, label: t('2m', '2د') },
+                            { val: 5, label: t('5m', '5د') }
+                          ].map((opt) => (
                             <button
-                              key={sec}
+                              key={opt.val}
                               type="button"
-                              onClick={() => setOppTimeSeconds(sec)}
-                              className={`flex-1 py-1.5 rounded-lg border text-xs font-black cursor-pointer ${
-                                oppTimeSeconds === sec
+                              onClick={() => setOppTimeMinutesStr(String(opt.val))}
+                              className={`px-2 py-1 rounded-lg border text-[10px] font-black cursor-pointer ${
+                                Number(oppTimeMinutesStr === '' ? 0 : oppTimeMinutesStr) === opt.val
                                   ? 'bg-neutral-900 text-amber-300 border-neutral-900'
                                   : 'bg-white text-neutral-800 border-neutral-300'
                               }`}
                             >
-                              {sec}s
+                              {opt.label}
                             </button>
                           ))}
                         </div>
@@ -554,11 +589,13 @@ export const DuelGlobalOverlays: React.FC = () => {
                 <button
                   onClick={() => {
                     sounds.playUnlock();
+                    const safeQ = Math.max(1, Math.min(500, Math.floor(Number(oppQuestionStr) || 10)));
+                    const safeMin = Math.max(0, Math.min(180, Number(oppTimeMinutesStr === '' ? 0 : oppTimeMinutesStr) || 0));
                     acceptInvite(
                       incomingInvite.inviteId,
                       incomingInvite.wagerType === 'character' ? selectedOppCardId : undefined,
                       incomingInvite.examConfig.selectionMode === 'dual-pick'
-                        ? { questionCount: oppQuestionCount, timeLimitSeconds: oppTimeSeconds }
+                        ? { questionCount: safeQ, timeLimitSeconds: Math.round(safeMin * 60) }
                         : undefined
                     );
                   }}
