@@ -8,7 +8,7 @@ import { Award, CheckCircle2, Clock, Crown, Flame, Gift, Shield, Sparkles, Sword
 import trophyHeroImg from '../assets/images/golden_trophy_vault_1797256496554.jpg';
 
 interface MissionsWheelPageProps {
-  onNavigateTab: (tab: 'training' | 'duel' | 'squad' | 'matchday' | 'packs') => void;
+  onNavigateTab: (tab: 'training' | 'duel' | 'squad' | 'packs') => void;
 }
 
 interface MissionDef {
@@ -20,7 +20,7 @@ interface MissionDef {
   target: number;
   current: number;
   rewardCoins: number;
-  actionTab: 'training' | 'duel' | 'squad' | 'matchday' | 'packs';
+  actionTab: 'training' | 'duel' | 'squad' | 'packs';
   actionLabelEn: string;
   actionLabelAr: string;
 }
@@ -69,14 +69,13 @@ export const MissionsWheelPage: React.FC<MissionsWheelPageProps> = ({ onNavigate
   const bestStreak = user?.stats?.bestStreak || 0;
   const dailyStreak = user?.stats?.dailyStreak || 1;
   const duelWins = user?.stats?.duelWins || 0;
-  const matchdayWins = user?.stats?.matchdayWins || 0;
   const unlockedCount = user?.unlockedCharacters?.length || 0;
   const filledSquadSlots = (user?.squad?.slots || []).filter(Boolean).length;
   const claimedIds = useMemo(() => new Set(user?.stats?.claimedMissionIds || []), [user?.stats?.claimedMissionIds]);
 
   const championPowerScore = useMemo(() => {
-    return totalSolved * 2 + matchdayWins * 50 + duelWins * 60 + unlockedCount * 25 + dailyStreak * 20;
-  }, [totalSolved, matchdayWins, duelWins, unlockedCount, dailyStreak]);
+    return totalSolved * 2 + duelWins * 60 + unlockedCount * 25 + dailyStreak * 20;
+  }, [totalSolved, duelWins, unlockedCount, dailyStreak]);
 
   const rankInfo = useMemo(() => {
     const tiers = [
@@ -144,26 +143,13 @@ export const MissionsWheelPage: React.FC<MissionsWheelPageProps> = ({ onNavigate
       titleEn: 'Full 11 + Manager XI',
       titleAr: 'التشكيلة الكاملة (11 + مدرب)',
       descEn: 'Fill all 11 starting positions AND hire a head coach.',
-      descAr: 'املأ الـ 11 مركزاً بالكامل مع مدرب لفتح دوري الأبطال.',
+      descAr: 'املأ الـ 11 مركزاً بالكامل مع مدرب لإكمال تشكيلتك.',
       target: 12,
       current: filledSquadSlots + (user?.squad?.managerId ? 1 : 0),
       rewardCoins: 2500,
       actionTab: 'squad',
       actionLabelEn: 'Build Squad',
       actionLabelAr: 'رتب التشكيلة'
-    },
-    {
-      id: 'm_hard_ucl_2',
-      titleEn: 'Champions League Conqueror',
-      titleAr: 'بطل دوري الأبطال مرتين',
-      descEn: 'Win 2 full 16-team Champions League tournaments.',
-      descAr: 'تُوج بلقب دوري الأبطال (16 فريقاً) مرتين.',
-      target: 2,
-      current: matchdayWins,
-      rewardCoins: 4000,
-      actionTab: 'matchday',
-      actionLabelEn: 'Play UCL',
-      actionLabelAr: 'العب دوري الأبطال'
     },
     {
       id: 'm_hard_duel_5',
@@ -204,7 +190,7 @@ export const MissionsWheelPage: React.FC<MissionsWheelPageProps> = ({ onNavigate
       actionLabelEn: 'Get More Stars',
       actionLabelAr: 'اجمع النجوم'
     }
-  ], [totalSolved, bestStreak, unlockedCount, filledSquadSlots, user?.squad?.managerId, matchdayWins, duelWins]);
+  ], [totalSolved, bestStreak, unlockedCount, filledSquadSlots, user?.squad?.managerId, duelWins]);
 
   const lastSpinTs = user?.stats?.lastWheelSpinAt ? new Date(user.stats.lastWheelSpinAt).getTime() : 0;
   const remainingMs = Math.max(0, lastSpinTs + WHEEL_COOLDOWN_MS - nowTs);
@@ -294,8 +280,8 @@ export const MissionsWheelPage: React.FC<MissionsWheelPageProps> = ({ onNavigate
             </h1>
             <p className="text-xs sm:text-sm text-slate-200 font-medium">
               {t(
-                'Level up your Champion Rank by solving problems, winning Matchday Cup ties, and building your Starting XI.',
-                'ارفع رتبتك من ناشئ حتى أعظم لاعب في التاريخ عبر التدريب، التحديات، والفوز بكأس التشكيلة.'
+                'Level up your Champion Rank by solving problems, winning 1v1 duels, and building your Starting XI.',
+                'ارفع رتبتك من ناشئ حتى أعظم لاعب في التاريخ عبر التدريب، تحديات 1 ضد 1، وبناء تشكيلتك.'
               )}
             </p>
           </div>
@@ -528,10 +514,10 @@ export const MissionsWheelPage: React.FC<MissionsWheelPageProps> = ({ onNavigate
           {[
             {
               icon: Trophy,
-              labelEn: 'Cup Winner',
-              labelAr: 'بطل الكأس',
-              unlocked: matchdayWins >= 1,
-              stat: `${matchdayWins} ${t('Wins', 'فوز')}`
+              labelEn: 'Math Veteran',
+              labelAr: 'خبير الحساب',
+              unlocked: totalSolved >= 100,
+              stat: `${totalSolved} ${t('Solved', 'مسألة')}`
             },
             {
               icon: Swords,

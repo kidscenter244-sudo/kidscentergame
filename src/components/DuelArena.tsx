@@ -11,6 +11,10 @@ interface DuelArenaProps {
   onViewProfile?: (email: string, nickname?: string) => void;
 }
 
+const MIN_DUEL_COINS = 200;
+const MAX_DUEL_COINS = 1500;
+const DUEL_COIN_PRESETS = [200, 500, 750, 1000, 1500];
+
 export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
   const { user } = useAuth();
   const { connected, myClientId, onlinePlayers, duelHistory, sendInvite } = useDuel();
@@ -21,7 +25,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
 
   // Challenge builder state
   const [wagerType, setWagerType] = useState<DuelWagerType>('coins');
-  const [wagerCoins, setWagerCoins] = useState<number>(200);
+  const [wagerCoins, setWagerCoins] = useState<number>(MIN_DUEL_COINS);
   const [selectedCardId, setSelectedCardId] = useState<string>(
     user?.equippedCharacterId || user?.unlockedCharacters?.[0] || ''
   );
@@ -262,7 +266,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
   const handleSendChallenge = () => {
     if (!selectedTarget) return;
     sounds.playUnlock();
-    const safeWager = Math.max(200, Math.floor(wagerCoins || 200));
+    const safeWager = Math.min(MAX_DUEL_COINS, Math.max(MIN_DUEL_COINS, Math.floor(wagerCoins || MIN_DUEL_COINS)));
     sendInvite({
       targetClientId: selectedTarget.clientId,
       wagerType,
@@ -290,8 +294,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
           </h1>
           <p className="text-xs sm:text-sm font-semibold text-neutral-300 max-w-xl">
             {t(
-              'Pick any online player right now! Wager at least 200 coins or put your football star card on the line — winner takes all!',
-              'اختر أي لاعب فاتح الموقع الآن! راهن بـ 200 عملة على الأقل أو راهن على بطاقة لاعبك — والفائز يأخذ كل شيء!'
+              'Pick any online player right now! Wager between 200 and 1,500 coins or put your football star card on the line — winner takes all!',
+              'اختر أي لاعب فاتح الموقع الآن! راهن من 200 حتى 1,500 كوين أو راهن على بطاقة لاعبك — والفائز يأخذ كل شيء!'
             )}
           </p>
         </div>
@@ -351,8 +355,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
               </h2>
               <p className="text-xs font-bold text-neutral-500">
                 {t(
-                  'Select an online challenger to set up a coin wager (min 200) or player card duel.',
-                  'اختر أي منافس متصل لبدء تحدي عملات (أقل شيء 200) أو تحدي على بطاقة لاعب.'
+                  'Select an online challenger to set up a coin wager (200 - 1,500) or player card duel.',
+                  'اختر أي منافس متصل لبدء تحدي عملات (من 200 إلى 1,500) أو تحدي على بطاقة لاعب.'
                 )}
               </p>
             </div>
@@ -638,7 +642,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                   >
                     <Coins className="w-5 h-5 text-amber-600 mb-1" />
                     <span className="font-black text-xs text-neutral-900 block">{t('Coins Wager', 'رهان الكوينز')}</span>
-                    <span className="text-[10px] font-bold text-neutral-600">{t('Min 200 coins each', 'أقل شيء 200 لكل لاعب')}</span>
+                    <span className="text-[10px] font-bold text-neutral-600">{t('200 – 1,500 coins each', 'من 200 إلى 1,500 لكل لاعب')}</span>
                   </button>
 
                   <button
@@ -662,7 +666,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                 {wagerType === 'coins' ? (
                   <div className="p-3.5 bg-amber-50 border-2 border-amber-300 rounded-2xl space-y-2.5">
                     <div className="flex flex-wrap gap-1.5">
-                      {[200, 500, 1000, 2500, 5000].map((amt) => (
+                      {DUEL_COIN_PRESETS.map((amt) => (
                         <button
                           key={amt}
                           type="button"
@@ -677,21 +681,29 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                         </button>
                       ))}
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-black text-neutral-800">{t('Custom (min 200):', 'مبلغ مخصص (أقل شيء 200):')}</span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-black text-neutral-800">{t('Custom (200 – 1,500):', 'مبلغ مخصص (200 – 1,500):')}</span>
                       <input
                         type="number"
-                        min={200}
+                        min={MIN_DUEL_COINS}
+                        max={MAX_DUEL_COINS}
                         step={50}
                         value={wagerCoins}
-                        onChange={(e) => setWagerCoins(Math.max(200, Number(e.target.value) || 200))}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (!Number.isFinite(val)) return setWagerCoins(MIN_DUEL_COINS);
+                          setWagerCoins(Math.min(MAX_DUEL_COINS, Math.max(0, Math.floor(val))));
+                        }}
+                        onBlur={() =>
+                          setWagerCoins((prev) => Math.min(MAX_DUEL_COINS, Math.max(MIN_DUEL_COINS, Math.floor(prev || MIN_DUEL_COINS))))
+                        }
                         className="w-28 px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black text-neutral-950 placeholder:text-neutral-500"
                       />
                     </div>
                     <p className="text-[11px] font-bold text-amber-900">
                       {t(
-                        `Both players put up 🪙 ${Math.max(200, wagerCoins).toLocaleString()} coins. Winner takes 🪙 ${(Math.max(200, wagerCoins) * 2).toLocaleString()}!`,
-                        `كل لاعب يدخل بـ 🪙 ${Math.max(200, wagerCoins).toLocaleString()} عملة. الفائز يأخذ 🪙 ${(Math.max(200, wagerCoins) * 2).toLocaleString()}!`
+                        `Both players put up 🪙 ${Math.min(MAX_DUEL_COINS, Math.max(MIN_DUEL_COINS, wagerCoins)).toLocaleString()} coins (max 1,500). Winner takes 🪙 ${(Math.min(MAX_DUEL_COINS, Math.max(MIN_DUEL_COINS, wagerCoins)) * 2).toLocaleString()}!`,
+                        `كل لاعب يدخل بـ 🪙 ${Math.min(MAX_DUEL_COINS, Math.max(MIN_DUEL_COINS, wagerCoins)).toLocaleString()} عملة (الحد الأقصى 1,500). الفائز يأخذ 🪙 ${(Math.min(MAX_DUEL_COINS, Math.max(MIN_DUEL_COINS, wagerCoins)) * 2).toLocaleString()}!`
                       )}
                     </p>
                   </div>
@@ -1192,15 +1204,18 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                 type="button"
                 onClick={handleSendChallenge}
                 disabled={
-                  (wagerType === 'coins' && ((user?.coins ?? 0) < Math.max(200, wagerCoins) || selectedTarget.coins < Math.max(200, wagerCoins))) ||
+                  (wagerType === 'coins' && (
+                    (user?.coins ?? 0) < Math.min(MAX_DUEL_COINS, Math.max(MIN_DUEL_COINS, wagerCoins)) ||
+                    selectedTarget.coins < Math.min(MAX_DUEL_COINS, Math.max(MIN_DUEL_COINS, wagerCoins))
+                  )) ||
                   (wagerType === 'character' && (!selectedCardId || selectedTarget.unlockedCharacters.length === 0))
                 }
                 className="w-full py-3.5 bg-rose-500 hover:bg-rose-600 disabled:bg-neutral-200 disabled:text-neutral-400 text-white border-2 border-neutral-900 rounded-2xl font-black text-sm uppercase shadow-[0_4px_0_0_#171717] cursor-pointer flex items-center justify-center gap-2"
               >
                 <Swords className="w-4 h-4" />
                 <span>
-                  {wagerType === 'coins' && selectedTarget.coins < Math.max(200, wagerCoins)
-                    ? t(`${selectedTarget.nickname} needs ${Math.max(200, wagerCoins).toLocaleString()} coins`, `${selectedTarget.nickname} لا يملك الكوينز الكافية`)
+                  {wagerType === 'coins' && selectedTarget.coins < Math.min(MAX_DUEL_COINS, Math.max(MIN_DUEL_COINS, wagerCoins))
+                    ? t(`${selectedTarget.nickname} needs ${Math.min(MAX_DUEL_COINS, Math.max(MIN_DUEL_COINS, wagerCoins)).toLocaleString()} coins`, `${selectedTarget.nickname} لا يملك الكوينز الكافية`)
                     : wagerType === 'character' && selectedTarget.unlockedCharacters.length === 0
                     ? t(`${selectedTarget.nickname} has no player cards`, `${selectedTarget.nickname} لا يملك أي بطاقات`)
                     : t('Send 1v1 Challenge!', 'إرسال التحدي الآن!')}

@@ -16,7 +16,6 @@ import {
   PackageOpen,
   Shield,
   Inbox,
-  Trophy,
   Gift,
   Moon,
   Sun
@@ -26,7 +25,6 @@ import { MathRobloxLogo } from './MathRobloxLogo';
 
 export type AppNavTab =
   | 'training'
-  | 'matchday'
   | 'missions'
   | 'rewards-guide'
   | 'leaderboard'
@@ -221,7 +219,6 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({ activeTab, setActiveT
         <div className="flex items-center justify-between gap-1 w-full overflow-x-auto">
           {[
             { id: 'training' as const, icon: Calculator, en: 'Arena', ar: 'الساحة', activeCls: 'bg-neutral-900 dark:bg-amber-400 text-white dark:text-neutral-950' },
-            { id: 'matchday' as const, icon: Trophy, en: 'Matchday', ar: 'المباريات', activeCls: 'bg-emerald-500 text-neutral-950 border border-neutral-900' },
             { id: 'missions' as const, icon: Gift, en: 'Missions', ar: 'المهام', activeCls: 'bg-amber-400 text-neutral-950 border border-neutral-900' },
             { id: 'duel' as const, icon: Swords, en: '1v1 Duel', ar: '1 ضد 1', activeCls: 'bg-rose-600 text-white border border-neutral-900' },
             { id: 'squad' as const, icon: Shield, en: 'Squad', ar: 'تشكيلتي', activeCls: 'bg-emerald-600 text-white border border-neutral-900' },

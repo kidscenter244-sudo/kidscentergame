@@ -153,8 +153,7 @@ export interface UserStats {
   lastActiveDate?: string;
   duelWins?: number;
   duelLosses?: number;
-  matchdayWins?: number;
-  matchdayPlayed?: number;
+  teacherCoinsUpdatedAt?: string;
   claimedMissionIds?: string[];
   lastWheelSpinAt?: string;
   characterCounts?: Record<string, number>;
@@ -201,7 +200,6 @@ export interface StudentRosterRecord {
   squad?: UserSquad;
   duelWins?: number;
   duelLosses?: number;
-  matchdayWins?: number;
   socialOutbox?: SocialOutboxState;
   lastActive: string;
 }

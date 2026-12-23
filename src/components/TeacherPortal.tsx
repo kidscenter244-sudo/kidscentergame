@@ -3,11 +3,20 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { sounds } from '../utils/audio';
 import { CHARACTERS, getPlayerPhotoUrl } from '../data/characters';
-import { Eye, EyeOff, RefreshCw, Search } from 'lucide-react';
+import { Eye, EyeOff, RefreshCw, Search, Pencil, Trash2, Coins, AlertTriangle, X } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import type { StudentRosterRecord } from '../types';
 
 export const TeacherPortal: React.FC = () => {
-  const { isTeacher, teacherLogin, studentRoster, awardStudentCoins, refreshStudentRoster } = useAuth();
+  const {
+    isTeacher,
+    teacherLogin,
+    studentRoster,
+    awardStudentCoins,
+    setStudentCoins,
+    deleteStudentAccount,
+    refreshStudentRoster
+  } = useAuth();
   const { t } = useLanguage();
 
   const [passcode, setPasscode] = useState('');
@@ -18,6 +27,16 @@ export const TeacherPortal: React.FC = () => {
   const [filterTrack, setFilterTrack] = useState<'all' | 'high' | 'needs-practice'>('all');
   const [bonusAmount] = useState(100);
   const [rewardMsg, setRewardMsg] = useState('');
+  const [actionError, setActionError] = useState('');
+
+  // Edit Coins modal state
+  const [editingStudent, setEditingStudent] = useState<StudentRosterRecord | null>(null);
+  const [editCoinsValue, setEditCoinsValue] = useState<string>('0');
+  const [isSavingCoins, setIsSavingCoins] = useState(false);
+
+  // Delete Student modal state
+  const [deletingStudent, setDeletingStudent] = useState<StudentRosterRecord | null>(null);
+  const [isDeletingStudent, setIsDeletingStudent] = useState(false);
 
   useEffect(() => {
     if (!isTeacher) return;
@@ -48,12 +67,24 @@ export const TeacherPortal: React.FC = () => {
     }
   };
 
+  const showToast = (msg: string, isErr = false) => {
+    if (isErr) {
+      setActionError(msg);
+      setRewardMsg('');
+      setTimeout(() => setActionError(''), 6000);
+    } else {
+      setRewardMsg(msg);
+      setActionError('');
+      setTimeout(() => setRewardMsg(''), 4000);
+    }
+  };
+
   const handleAwardCoins = async (studentId: string) => {
     sounds.playKeyClick();
     try {
       await awardStudentCoins(studentId, bonusAmount);
       sounds.playCoin();
-      setRewardMsg(
+      showToast(
         t(
           `Awarded +${bonusAmount} 🪙 coins to student!`,
           `تم منح +${bonusAmount} 🪙 عملة للطالب!`
@@ -63,9 +94,66 @@ export const TeacherPortal: React.FC = () => {
         confetti({ particleCount: 40, spread: 50, origin: { y: 0.6 } });
       } catch {}
     } catch (error: any) {
-      setRewardMsg(error?.message || t('Could not save the reward. Please try again.', 'تعذر حفظ المكافأة.'));
+      showToast(error?.message || t('Could not save the reward. Please try again.', 'تعذر حفظ المكافأة.'), true);
     }
-    setTimeout(() => setRewardMsg(''), 3500);
+  };
+
+  const openEditCoins = (student: StudentRosterRecord) => {
+    sounds.playKeyClick();
+    setActionError('');
+    setEditingStudent(student);
+    setEditCoinsValue(String(Math.max(0, Math.floor(student.coins || 0))));
+  };
+
+  const handleSaveEditedCoins = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStudent || isSavingCoins) return;
+    const parsed = Math.max(0, Math.min(2000000000, Math.floor(Number(editCoinsValue) || 0)));
+    setIsSavingCoins(true);
+    try {
+      const updated = await setStudentCoins(editingStudent.id, parsed);
+      sounds.playCoin();
+      showToast(
+        t(
+          `Updated ${editingStudent.name}'s coins to ${updated.toLocaleString()} 🪙 in Supabase!`,
+          `تم تحديث رصيد ${editingStudent.name} إلى ${updated.toLocaleString()} 🪙 في سوبابيس!`
+        )
+      );
+      setEditingStudent(null);
+    } catch (error: any) {
+      sounds.playWrong();
+      showToast(
+        error?.message || t('Could not update coins in Supabase.', 'تعذر تعديل الكوينز في سوبابيس.'),
+        true
+      );
+    } finally {
+      setIsSavingCoins(false);
+    }
+  };
+
+  const confirmDeleteStudent = async () => {
+    if (!deletingStudent || isDeletingStudent) return;
+    setIsDeletingStudent(true);
+    try {
+      const deletedName = deletingStudent.name;
+      await deleteStudentAccount(deletingStudent.id, deletingStudent.email);
+      sounds.playWrong();
+      showToast(
+        t(
+          `Deleted ${deletedName}'s account permanently from Supabase!`,
+          `تم حذف حساب الطالب ${deletedName} نهائياً من سوبابيس!`
+        )
+      );
+      setDeletingStudent(null);
+    } catch (error: any) {
+      sounds.playWrong();
+      showToast(
+        error?.message || t('Could not delete student account.', 'تعذر حذف حساب الطالب من سوبابيس.'),
+        true
+      );
+    } finally {
+      setIsDeletingStudent(false);
+    }
   };
 
   const filteredStudents = useMemo(() => {
@@ -176,14 +264,14 @@ export const TeacherPortal: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-end md:self-center">
+        <div className="flex items-center gap-2 self-end md:self-center flex-wrap justify-end">
           <button
             type="button"
             onClick={() => {
               sounds.playKeyClick();
               refreshStudentRoster().catch(() => undefined);
             }}
-            className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 border-2 border-neutral-900 rounded-xl font-black text-xs cursor-pointer flex items-center gap-1.5"
+            className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 border-2 border-neutral-900 rounded-xl font-black text-xs text-neutral-900 cursor-pointer flex items-center gap-1.5"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>{t('Refresh', 'تحديث')}</span>
@@ -192,6 +280,12 @@ export const TeacherPortal: React.FC = () => {
           {rewardMsg && (
             <div className="px-4 py-2 bg-emerald-100 border-2 border-neutral-900 rounded-xl font-black text-xs text-emerald-950">
               {rewardMsg}
+            </div>
+          )}
+
+          {actionError && (
+            <div className="px-4 py-2 bg-rose-100 border-2 border-neutral-900 rounded-xl font-black text-xs text-rose-950 max-w-md">
+              {actionError}
             </div>
           )}
         </div>
@@ -296,7 +390,7 @@ export const TeacherPortal: React.FC = () => {
                 <th className="py-3 px-3">{t('Solved / Correct', 'المحلول / الصحيح')}</th>
                 <th className="py-3 px-3">{t('Answer Streak', 'سلسلة الإجابات')}</th>
                 <th className="py-3 px-3">{t('Coins', 'العملات')}</th>
-                <th className="py-3 px-3 text-right">{t('Teacher Action', 'مكافأة المعلم')}</th>
+                <th className="py-3 px-3 text-right">{t('Teacher Actions', 'تحكم المعلم')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-200">
@@ -379,13 +473,38 @@ export const TeacherPortal: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-3 text-right">
-                        <button
-                          onClick={() => handleAwardCoins(std.id)}
-                          className="px-3 py-1.5 bg-amber-300 hover:bg-amber-400 border border-neutral-900 rounded-xl text-[11px] font-black cursor-pointer shadow-xs active:translate-y-0.5 inline-flex items-center gap-1"
-                          title={t('Award 100 homework bonus coins', 'منح 100 عملة مكافأة')}
-                        >
-                          <span>+100 🪙 {t('Bonus', 'مكافأة')}</span>
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => handleAwardCoins(std.id)}
+                            className="px-2.5 py-1.5 bg-amber-300 hover:bg-amber-400 border border-neutral-900 rounded-xl text-[11px] font-black text-neutral-900 cursor-pointer shadow-xs active:translate-y-0.5 inline-flex items-center gap-1"
+                            title={t('Award 100 bonus coins', 'منح 100 عملة مكافأة')}
+                          >
+                            <span>+100 🪙</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditCoins(std)}
+                            className="px-2.5 py-1.5 bg-sky-200 hover:bg-sky-300 border border-neutral-900 rounded-xl text-[11px] font-black text-neutral-900 cursor-pointer shadow-xs active:translate-y-0.5 inline-flex items-center gap-1"
+                            title={t('Edit student coins directly in Supabase', 'تعديل كوينات الطالب في سوبابيس')}
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>{t('Edit Coins', 'تعديل الكوينز')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playKeyClick();
+                              setActionError('');
+                              setDeletingStudent(std);
+                            }}
+                            className="px-2.5 py-1.5 bg-rose-500 hover:bg-rose-600 border border-neutral-900 rounded-xl text-[11px] font-black text-white cursor-pointer shadow-xs active:translate-y-0.5 inline-flex items-center gap-1"
+                            title={t('Delete student account permanently from Supabase', 'حذف حساب الطالب نهائياً من سوبابيس')}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{t('Delete', 'حذف')}</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -395,6 +514,195 @@ export const TeacherPortal: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* EDIT STUDENT COINS MODAL */}
+      {editingStudent && (
+        <div className="fixed inset-0 z-50 bg-neutral-950/70 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white border-3 border-neutral-900 rounded-3xl shadow-[0_10px_0_0_#171717] overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="bg-neutral-900 text-white p-4 flex items-center justify-between border-b-2 border-neutral-900">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-400 text-neutral-900 flex items-center justify-center">
+                  <Coins className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-black uppercase text-amber-300 block">
+                    {t('Update Student Balance', 'تعديل رصيد الطالب')}
+                  </span>
+                  <h3 className="text-base font-black leading-tight">{editingStudent.name}</h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingStudent(null)}
+                className="w-8 h-8 rounded-xl bg-neutral-800 hover:bg-neutral-700 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedCoins} className="p-5 space-y-4">
+              <div className="p-3 bg-amber-50 border-2 border-amber-300 rounded-2xl text-xs font-bold text-neutral-800 flex items-center justify-between">
+                <span>{t('Current Balance:', 'الرصيد الحالي:')}</span>
+                <span className="font-mono font-black text-amber-900 text-sm" dir="ltr">
+                  🪙 {editingStudent.coins.toLocaleString()}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-black uppercase text-neutral-800 block">
+                  {t('New Exact Coin Balance:', 'الرصيد الجديد بالكوينز:')}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={2000000000}
+                  step={1}
+                  required
+                  value={editCoinsValue}
+                  onChange={(e) => setEditCoinsValue(e.target.value)}
+                  className="w-full px-4 py-3 bg-neutral-50 border-2 border-neutral-900 rounded-2xl font-mono font-black text-xl text-neutral-950 placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  dir="ltr"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-black text-neutral-600 block">
+                  {t('Quick Adjust:', 'تعديل سريع:')}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[-1000, -500, -100, 100, 500, 1000, 5000].map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      onClick={() => {
+                        sounds.playKeyClick();
+                        const current = Math.floor(Number(editCoinsValue) || 0);
+                        const next = Math.max(0, Math.min(2000000000, current + delta));
+                        setEditCoinsValue(String(next));
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl border-2 border-neutral-900 text-xs font-mono font-black cursor-pointer ${
+                        delta < 0
+                          ? 'bg-rose-100 hover:bg-rose-200 text-rose-900'
+                          : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900'
+                      }`}
+                      dir="ltr"
+                    >
+                      {delta > 0 ? `+${delta}` : delta}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playKeyClick();
+                      setEditCoinsValue('0');
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl border-2 border-neutral-900 text-xs font-black bg-neutral-200 hover:bg-neutral-300 text-neutral-900 cursor-pointer"
+                  >
+                    {t('Set 0', 'تصفير')}
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-[11px] font-bold text-neutral-500">
+                {t(
+                  'Saves directly to Supabase and syncs to the student’s profile.',
+                  'يتم الحفظ مباشرة في قاعدة بيانات سوبابيس ويتحدث في حساب الطالب تلقائياً.'
+                )}
+              </p>
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingStudent(null)}
+                  className="flex-1 py-2.5 bg-neutral-100 hover:bg-neutral-200 border-2 border-neutral-900 rounded-xl font-black text-xs text-neutral-900 cursor-pointer"
+                >
+                  {t('Cancel', 'إلغاء')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingCoins}
+                  className="flex-[1.5] py-2.5 bg-amber-400 hover:bg-amber-500 disabled:opacity-60 border-2 border-neutral-900 rounded-xl font-black text-xs text-neutral-900 shadow-[0_3px_0_0_#171717] active:translate-y-0.5 cursor-pointer"
+                >
+                  {isSavingCoins
+                    ? t('Saving...', 'جاري الحفظ...')
+                    : t('Save Coins to Supabase', 'حفظ الكوينز في سوبابيس')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE STUDENT CONFIRMATION MODAL */}
+      {deletingStudent && (
+        <div className="fixed inset-0 z-50 bg-neutral-950/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white border-3 border-neutral-900 rounded-3xl shadow-[0_10px_0_0_#171717] overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="bg-rose-600 text-white p-4 flex items-center justify-between border-b-2 border-neutral-900">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-neutral-900 text-rose-400 flex items-center justify-center">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-black uppercase text-rose-100 block">
+                    {t('Permanent Action', 'حذف نهائي')}
+                  </span>
+                  <h3 className="text-base font-black leading-tight">
+                    {t('Delete Student Account?', 'هل أنت متأكد من حذف حساب الطالب؟')}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingStudent(null)}
+                className="w-8 h-8 rounded-xl bg-rose-700 hover:bg-rose-800 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="p-3.5 bg-rose-50 border-2 border-rose-300 rounded-2xl space-y-1">
+                <p className="font-black text-sm text-neutral-900">{deletingStudent.name}</p>
+                <p className="text-xs font-bold text-neutral-600" dir="ltr">{deletingStudent.email}</p>
+                <p className="text-xs font-mono font-black text-amber-800" dir="ltr">
+                  🪙 {deletingStudent.coins.toLocaleString()} {t('coins', 'كوين')}
+                </p>
+              </div>
+
+              <p className="text-xs font-bold text-neutral-700 leading-relaxed">
+                {t(
+                  'This will permanently remove this student account, their Supabase Auth login, profile, squad, friendships, trades, and duel records. This cannot be undone.',
+                  'سيتم حذف حساب الطالب نهائياً من سوبابيس (حساب الدخول + البروفايل + التشكيلة + الصداقات والتبديل + سجل التحديات). لا يمكن التراجع عن هذه الخطوة.'
+                )}
+              </p>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDeletingStudent(null)}
+                  disabled={isDeletingStudent}
+                  className="flex-1 py-2.5 bg-neutral-100 hover:bg-neutral-200 border-2 border-neutral-900 rounded-xl font-black text-xs text-neutral-900 cursor-pointer"
+                >
+                  {t('Cancel', 'إلغاء')}
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDeleteStudent}
+                  disabled={isDeletingStudent}
+                  className="flex-[1.5] py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 border-2 border-neutral-900 rounded-xl font-black text-xs text-white shadow-[0_3px_0_0_#171717] active:translate-y-0.5 cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>
+                    {isDeletingStudent
+                      ? t('Deleting...', 'جاري الحذف...')
+                      : t('Yes, Delete Permanently', 'نعم، احذف الحساب نهائياً')}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

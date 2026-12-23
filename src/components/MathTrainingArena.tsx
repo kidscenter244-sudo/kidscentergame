@@ -9,7 +9,7 @@ import { sounds } from '../utils/audio';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { CHARACTERS, getPlayerPhotoUrl } from '../data/characters';
-import { Plus, Minus, X, Divide, Play, Clock, Hash, Layers, Flame, Zap, Trophy, Gift } from 'lucide-react';
+import { Plus, Minus, X, Divide, Play, Clock, Hash, Layers, Flame, Zap, Gift } from 'lucide-react';
 
 interface MathTrainingArenaProps {
   onStartQuiz: (
@@ -17,7 +17,7 @@ interface MathTrainingArenaProps {
     settings: AddSubSettings | MultiplicationSettings | DivisionSettings | MixedSettings,
     categoryName: string
   ) => void;
-  onQuickNavigate?: (tab: 'matchday' | 'missions') => void;
+  onQuickNavigate?: (tab: 'missions') => void;
 }
 
 export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQuiz, onQuickNavigate }) => {
@@ -283,7 +283,7 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
                   </p>
                 ) : (
                   <p className="text-xs font-semibold text-neutral-500 dark:text-slate-400 mt-0.5">
-                    {t('Ready for Mental Math & Champions Cup Matches', 'جاهز لتحديات الحساب ودوري الأبطال')}
+                    {t('Ready for Mental Math & Live 1v1 Duels', 'جاهز لتحديات الحساب ومواجهات 1 ضد 1')}
                   </p>
                 )}
               </div>
@@ -313,30 +313,17 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
 
         <div className="flex flex-wrap items-center gap-2 self-end lg:self-center">
           {onQuickNavigate && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playKeyClick();
-                  onQuickNavigate('matchday');
-                }}
-                className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 border-2 border-neutral-900 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-[0_3px_0_0_#171717] active:translate-y-0.5 whitespace-nowrap"
-              >
-                <Trophy className="w-3.5 h-3.5" />
-                <span>{t('Champions League', 'دوري الأبطال')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playKeyClick();
-                  onQuickNavigate('missions');
-                }}
-                className="px-3.5 py-2 bg-amber-400 hover:bg-amber-300 text-neutral-950 border-2 border-neutral-900 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-[0_3px_0_0_#171717] active:translate-y-0.5 whitespace-nowrap"
-              >
-                <Gift className="w-3.5 h-3.5" />
-                <span>{t('Spin & Missions', 'عجلة الحظ والمهام')}</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playKeyClick();
+                onQuickNavigate('missions');
+              }}
+              className="px-3.5 py-2 bg-amber-400 hover:bg-amber-300 text-neutral-950 border-2 border-neutral-900 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-[0_3px_0_0_#171717] active:translate-y-0.5 whitespace-nowrap"
+            >
+              <Gift className="w-3.5 h-3.5" />
+              <span>{t('Spin & Missions', 'عجلة الحظ والمهام')}</span>
+            </button>
           )}
           <div className="bg-amber-50 dark:bg-slate-800 border-2 border-neutral-900 dark:border-amber-400/60 px-3.5 py-1.5 rounded-2xl font-mono text-center">
             <span className="text-[9px] font-black uppercase text-amber-800 dark:text-amber-300 block">

@@ -447,7 +447,12 @@ async function startServer() {
           }
 
           const wagerType: DuelWagerType = msg.wagerType === 'character' ? 'character' : 'coins';
-          const wagerCoins = Math.max(200, Math.floor(Number(msg.wagerCoins) || 200));
+          const rawWager = Math.floor(Number(msg.wagerCoins) || 200);
+          if (wagerType === 'coins' && rawWager > 1500) {
+            sendToClient(senderId, { type: 'duel:error', message: 'Maximum coin wager for 1v1 duels is 1,500 coins.' });
+            return;
+          }
+          const wagerCoins = Math.min(1500, Math.max(200, rawWager));
 
           if (wagerType === 'coins') {
             if (challenger.coins < wagerCoins) {

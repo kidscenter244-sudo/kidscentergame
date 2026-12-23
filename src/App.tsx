@@ -69,9 +69,6 @@ const PlayerProfileModal = lazy(() =>
 const AuthModal = lazy(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
 );
-const MatchdayArena = lazy(() =>
-  import('./components/MatchdayArena').then((m) => ({ default: m.MatchdayArena }))
-);
 const MissionsWheelPage = lazy(() =>
   import('./components/MissionsWheelPage').then((m) => ({ default: m.MissionsWheelPage }))
 );
@@ -273,10 +270,6 @@ function MainAppContent() {
                 onStartQuiz={startQuiz}
                 onQuickNavigate={(tab) => setActiveTab(tab)}
               />
-            )}
-
-            {activeTab === 'matchday' && (
-              <MatchdayArena onGoToSquad={() => setActiveTab('squad')} />
             )}
 
             {activeTab === 'missions' && (

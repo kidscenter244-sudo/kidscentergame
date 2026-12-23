@@ -494,7 +494,11 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
             });
             return;
           }
-          setIncomingInvite(invite);
+          const clampedInvite: PendingDuelInvite =
+            invite.wagerType === 'coins'
+              ? { ...invite, wagerCoins: Math.min(1500, Math.max(200, Math.floor(Number(invite.wagerCoins) || 200))) }
+              : invite;
+          setIncomingInvite(clampedInvite);
         })
         .on('broadcast', { event: 'duel:cancelled' }, ({ payload }) => {
           if (!alive || !payload?.inviteId) return;
@@ -757,7 +761,12 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         const wagerType: DuelWagerType = params.wagerType === 'character' ? 'character' : 'coins';
-        const wagerCoins = Math.max(200, Math.floor(Number(params.wagerCoins) || 200));
+        const rawWager = Math.floor(Number(params.wagerCoins) || 200);
+        if (wagerType === 'coins' && rawWager > 1500) {
+          setDuelError('Maximum coin wager for 1v1 duels is 1,500 coins.');
+          return;
+        }
+        const wagerCoins = Math.min(1500, Math.max(200, rawWager));
 
         if (wagerType === 'coins') {
           if (challenger.coins < wagerCoins) {
@@ -844,8 +853,9 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const latestChallenger =
           onlinePlayersRef.current.find((p) => p.clientId === invite.challenger.clientId) || invite.challenger;
 
+        const safeCoins = Math.min(1500, Math.max(200, Math.floor(Number(invite.wagerCoins) || 200)));
         if (invite.wagerType === 'coins') {
-          if (latestChallenger.coins < invite.wagerCoins || me.coins < invite.wagerCoins) {
+          if (latestChallenger.coins < safeCoins || me.coins < safeCoins) {
             setDuelError('Insufficient coins to start duel.');
             setIncomingInvite(null);
             return;
@@ -864,7 +874,7 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
           playerA: { ...latestChallenger, status: 'in-duel' },
           playerB: me,
           wagerType: invite.wagerType,
-          wagerCoins: invite.wagerCoins,
+          wagerCoins: safeCoins,
           playerACardId: invite.challengerCardId,
           playerBCardId: opponentCardId,
           examConfig: finalExam,

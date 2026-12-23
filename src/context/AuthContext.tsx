@@ -42,7 +42,6 @@ interface AuthContextType {
   ) => boolean;
   updateSocialOutbox: (updater: (prev: SocialOutboxState) => SocialOutboxState) => Promise<void>;
   recordDuelResult: (outcome: 'win' | 'loss' | 'draw') => void;
-  recordMatchdayResult: (won: boolean, coinsReward: number) => void;
   claimMissionReward: (missionId: string, coinsReward: number) => boolean;
   recordWheelSpin: (coinsReward: number, bonusCardId?: string) => void;
   equipCharacter: (characterId: string) => void;
@@ -57,6 +56,8 @@ interface AuthContextType {
   studentRoster: StudentRosterRecord[];
   refreshStudentRoster: () => Promise<StudentRosterRecord[]>;
   awardStudentCoins: (studentId: string, amount: number) => Promise<void>;
+  setStudentCoins: (studentId: string, newCoins: number) => Promise<number>;
+  deleteStudentAccount: (studentId: string, studentEmail?: string) => Promise<void>;
 }
 
 const normalizePasscode = (raw: string): string => {
@@ -335,8 +336,6 @@ const mapProfile = (row: any, email: string): UserAccount => {
       characterCounts: counts,
       duelWins: Number(row.duel_wins ?? rowStats.duelWins ?? 0),
       duelLosses: Number(row.duel_losses ?? rowStats.duelLosses ?? 0),
-      matchdayWins: Number(row.matchday_wins ?? rowStats.matchdayWins ?? 0),
-      matchdayPlayed: Number(row.matchday_played ?? rowStats.matchdayPlayed ?? 0),
       dailyStreak: Number(row.daily_streak ?? rowStats.dailyStreak ?? 0),
       lastActiveDate: row.last_active_date
         ? String(row.last_active_date).slice(0, 10)
@@ -385,7 +384,6 @@ const mapRosterRow = (row: any): StudentRosterRecord => {
     squad: normalizeSquad(row.squad || stats.squad, counts),
     duelWins: Number(row.duel_wins ?? stats.duelWins ?? 0),
     duelLosses: Number(row.duel_losses ?? stats.duelLosses ?? 0),
-    matchdayWins: Number(row.matchday_wins ?? stats.matchdayWins ?? 0),
     socialOutbox,
     lastActive: row.updated_at || 'Recently active'
   };
@@ -594,8 +592,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       character_counts: profile.characterCounts || {},
       duel_wins: clampPgInt(profile.stats.duelWins, 0),
       duel_losses: clampPgInt(profile.stats.duelLosses, 0),
-      matchday_wins: clampPgInt(profile.stats.matchdayWins, 0),
-      matchday_played: clampPgInt(profile.stats.matchdayPlayed, 0),
       squad: profile.squad || createEmptySquad()
     };
 
@@ -612,8 +608,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         msg.includes('character_counts') ||
         msg.includes('duel_wins') ||
         msg.includes('duel_losses') ||
-        msg.includes('matchday_wins') ||
-        msg.includes('matchday_played') ||
         msg.includes('squad')
       );
     };
@@ -744,17 +738,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
       const cloudWheelTs = cloudProfile.stats.lastWheelSpinAt ? new Date(cloudProfile.stats.lastWheelSpinAt).getTime() : 0;
       const cachedWheelTs = cachedProfile.stats?.lastWheelSpinAt ? new Date(cachedProfile.stats.lastWheelSpinAt).getTime() : 0;
+      const cloudTeacherEditTs = cloudProfile.stats.teacherCoinsUpdatedAt
+        ? new Date(cloudProfile.stats.teacherCoinsUpdatedAt).getTime()
+        : 0;
+      const cachedTeacherEditTs = cachedProfile.stats?.teacherCoinsUpdatedAt
+        ? new Date(cachedProfile.stats.teacherCoinsUpdatedAt).getTime()
+        : 0;
+      const teacherEditedCloudCoins = cloudTeacherEditTs > cachedTeacherEditTs;
+
       const mergedStats = {
         totalSolved: Math.max(cloudProfile.stats.totalSolved || 0, cachedProfile.stats?.totalSolved || 0),
         totalCorrect: Math.max(cloudProfile.stats.totalCorrect || 0, cachedProfile.stats?.totalCorrect || 0),
-        totalCoinsEarned: Math.max(cloudProfile.stats.totalCoinsEarned || 0, cachedProfile.stats?.totalCoinsEarned || 0),
+        totalCoinsEarned: teacherEditedCloudCoins
+          ? Number(cloudProfile.stats.totalCoinsEarned ?? 0)
+          : Math.max(cloudProfile.stats.totalCoinsEarned || 0, cachedProfile.stats?.totalCoinsEarned || 0),
         bestStreak: Math.max(cloudProfile.stats.bestStreak || 0, cachedProfile.stats?.bestStreak || 0),
         dailyStreak: Math.max(cloudProfile.stats.dailyStreak || 0, cachedProfile.stats?.dailyStreak || 0),
         lastActiveDate: cloudProfile.stats.lastActiveDate || cachedProfile.stats?.lastActiveDate,
         duelWins: Math.max(cloudProfile.stats.duelWins || 0, cachedProfile.stats?.duelWins || 0),
         duelLosses: Math.max(cloudProfile.stats.duelLosses || 0, cachedProfile.stats?.duelLosses || 0),
-        matchdayWins: Math.max(cloudProfile.stats.matchdayWins || 0, cachedProfile.stats?.matchdayWins || 0),
-        matchdayPlayed: Math.max(cloudProfile.stats.matchdayPlayed || 0, cachedProfile.stats?.matchdayPlayed || 0),
+        teacherCoinsUpdatedAt: teacherEditedCloudCoins
+          ? cloudProfile.stats.teacherCoinsUpdatedAt
+          : cachedProfile.stats?.teacherCoinsUpdatedAt || cloudProfile.stats.teacherCoinsUpdatedAt,
         claimedMissionIds: mergedClaimedMissions,
         lastWheelSpinAt:
           cachedWheelTs > cloudWheelTs
@@ -770,9 +775,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const cloudSquadHasPlayers = (cloudProfile.squad?.slots || []).some(Boolean) || Boolean(cloudProfile.squad?.managerId);
       profile = sanitizeUnearnedYamal({
         ...cloudProfile,
-        coins: localHasNewerProgress
-          ? Math.max(Number(cachedProfile.coins ?? 0), Number(cloudProfile.coins ?? 0))
-          : Number(cloudProfile.coins ?? 0),
+        coins: teacherEditedCloudCoins
+          ? Number(cloudProfile.coins ?? 0)
+          : localHasNewerProgress
+            ? Math.max(Number(cachedProfile.coins ?? 0), Number(cloudProfile.coins ?? 0))
+            : Number(cloudProfile.coins ?? 0),
         unlockedCharacters: mergedUnlocked,
         characterCounts: mergedCounts,
         squad: cloudSquadHasPlayers ? cloudProfile.squad : (cachedProfile.squad || cloudProfile.squad),
@@ -1664,25 +1671,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, [saveUser]);
 
-  const recordMatchdayResult = useCallback(
-    (won: boolean, coinsReward: number) => {
-      const current = userRef.current;
-      if (!current || current.role !== 'student') return;
-      const safeCoins = Math.max(0, Math.floor(coinsReward));
-      saveUser({
-        ...current,
-        coins: current.coins + safeCoins,
-        stats: {
-          ...current.stats,
-          totalCoinsEarned: (current.stats.totalCoinsEarned || 0) + safeCoins,
-          matchdayPlayed: (current.stats.matchdayPlayed || 0) + 1,
-          matchdayWins: (current.stats.matchdayWins || 0) + (won ? 1 : 0)
-        }
-      });
-    },
-    [saveUser]
-  );
-
   const claimMissionReward = useCallback(
     (missionId: string, coinsReward: number) => {
       const current = userRef.current;
@@ -1848,6 +1836,102 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await loadTeacherRoster(activePasscode);
   }, [loadTeacherRoster]);
 
+  const setStudentCoins = useCallback(async (studentId: string, newCoins: number) => {
+    const activePasscode = teacherPasscodeRef.current;
+    if (!activePasscode) throw new Error('Teacher session expired. Please sign in again.');
+    const safeCoins = Math.max(0, Math.min(2000000000, Math.floor(Number(newCoins) || 0)));
+
+    if (!isSupabaseConfigured) {
+      const accounts = readLocalAccounts();
+      const entry = accounts[studentId];
+      if (!entry) throw new Error('Student profile not found');
+      const prevCoins = Number(entry.profile.coins || 0);
+      const diff = safeCoins - prevCoins;
+      const updatedProfile: UserAccount = {
+        ...entry.profile,
+        coins: safeCoins,
+        stats: {
+          ...entry.profile.stats,
+          totalCoinsEarned: diff > 0
+            ? (entry.profile.stats?.totalCoinsEarned || 0) + diff
+            : Math.max(0, entry.profile.stats?.totalCoinsEarned || 0),
+          teacherCoinsUpdatedAt: new Date().toISOString()
+        }
+      };
+      accounts[studentId] = {
+        ...entry,
+        profile: updatedProfile,
+        updatedAt: new Date().toISOString()
+      };
+      writeLocalAccounts(accounts);
+      localStorage.setItem(`kids_center_user_${studentId}`, JSON.stringify(updatedProfile));
+      setStudentRoster(buildLocalRoster());
+      return safeCoins;
+    }
+
+    const { data, error } = await supabase.rpc('teacher_set_coins', {
+      p_passcode: activePasscode,
+      p_student_id: studentId,
+      p_new_coins: safeCoins
+    });
+    if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (msg.includes('teacher_set_coins') || error.code === 'PGRST202') {
+        throw new Error(
+          'يرجى تشغيل كود SQL الجديد في Supabase SQL Editor لتفعيل تعديل كوينات الطلاب (teacher_set_coins) / Please run the updated SQL migration in Supabase.'
+        );
+      }
+      throw error;
+    }
+    await loadTeacherRoster(activePasscode);
+    return Number(data ?? safeCoins);
+  }, [loadTeacherRoster]);
+
+  const deleteStudentAccount = useCallback(async (studentId: string, studentEmail?: string) => {
+    const activePasscode = teacherPasscodeRef.current;
+    if (!activePasscode) throw new Error('Teacher session expired. Please sign in again.');
+    const cleanEmail = (studentEmail || '').trim().toLowerCase();
+
+    if (!isSupabaseConfigured) {
+      const accounts = readLocalAccounts();
+      const targetKey = accounts[studentId] ? studentId : cleanEmail;
+      if (targetKey && accounts[targetKey]) {
+        delete accounts[targetKey];
+        writeLocalAccounts(accounts);
+      }
+      if (targetKey) {
+        localStorage.removeItem(`kids_center_user_${targetKey}`);
+      }
+      if (cleanEmail) {
+        removeSavedAccountFromStorage(cleanEmail);
+        setSavedDeviceAccounts(readSavedDeviceAccounts());
+      }
+      setStudentRoster(buildLocalRoster());
+      return;
+    }
+
+    const { error } = await supabase.rpc('teacher_delete_student', {
+      p_passcode: activePasscode,
+      p_student_id: studentId
+    });
+    if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (msg.includes('teacher_delete_student') || error.code === 'PGRST202') {
+        throw new Error(
+          'يرجى تشغيل كود SQL الجديد في Supabase SQL Editor لتفعيل حذف حسابات الطلاب من سوبابيس (teacher_delete_student) / Please run the updated SQL migration in Supabase.'
+        );
+      }
+      throw error;
+    }
+
+    if (cleanEmail) {
+      localStorage.removeItem(`kids_center_user_${cleanEmail}`);
+      removeSavedAccountFromStorage(cleanEmail);
+      setSavedDeviceAccounts(readSavedDeviceAccounts());
+    }
+    await loadTeacherRoster(activePasscode);
+  }, [loadTeacherRoster]);
+
   const openAuthModal = useCallback(() => setIsAuthModalOpen(true), []);
   const closeAuthModal = useCallback(() => setIsAuthModalOpen(false), []);
 
@@ -1877,7 +1961,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyCardTradeSettlement,
     updateSocialOutbox,
     recordDuelResult,
-    recordMatchdayResult,
     claimMissionReward,
     recordWheelSpin,
     equipCharacter,
@@ -1891,7 +1974,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAuthModalOpen,
     studentRoster,
     refreshStudentRoster,
-    awardStudentCoins
+    awardStudentCoins,
+    setStudentCoins,
+    deleteStudentAccount
   }), [
     user,
     authUserId,
@@ -1916,7 +2001,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyCardTradeSettlement,
     updateSocialOutbox,
     recordDuelResult,
-    recordMatchdayResult,
     claimMissionReward,
     recordWheelSpin,
     equipCharacter,
@@ -1930,7 +2014,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAuthModalOpen,
     studentRoster,
     refreshStudentRoster,
-    awardStudentCoins
+    awardStudentCoins,
+    setStudentCoins,
+    deleteStudentAccount
   ]);
 
   return <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>;
