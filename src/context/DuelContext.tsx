@@ -52,6 +52,8 @@ interface DuelContextType {
   outgoingInvite: PendingDuelInvite | null;
   activeMatch: ActiveDuelMatch | null;
   opponentProgress: OpponentProgressState | null;
+  opponentReconnecting: boolean;
+  reconnectGraceSec: number;
   lastResult: DuelMatchRecord | null;
   duelHistory: DuelMatchRecord[];
   duelError: string | null;
@@ -72,7 +74,8 @@ interface DuelContextType {
   ) => void;
   declineInvite: (inviteId: string) => void;
   sendProgress: (matchId: string, answeredCount: number, correctCount: number) => void;
-  submitMatchResult: (matchId: string, score: number, totalQuestions: number, timeSeconds: number) => void;
+  submitMatchResult: (matchId: string, score: number, totalQuestions: number, timeSeconds: number, timeMs?: number) => void;
+  abortMatch: (matchId: string) => void;
 }
 
 const LOCAL_DUEL_HISTORY_KEY = 'kids_center_duel_history';
@@ -115,7 +118,8 @@ const mapSupabaseDuelRow = (row: any): DuelMatchRecord => ({
     equippedCharacterId: String(row.player_a_equipped_id || ''),
     score: Number(row.player_a_score || 0),
     totalQuestions: Number(row.player_a_total || 0),
-    timeSeconds: Number(row.player_a_time_seconds || 0)
+    timeSeconds: Number(row.player_a_time_seconds || 0),
+    timeMs: row.player_a_time_ms !== null && row.player_a_time_ms !== undefined ? Number(row.player_a_time_ms) : undefined
   },
   playerB: {
     email: String(row.player_b_email || ''),
@@ -123,9 +127,12 @@ const mapSupabaseDuelRow = (row: any): DuelMatchRecord => ({
     equippedCharacterId: String(row.player_b_equipped_id || ''),
     score: Number(row.player_b_score || 0),
     totalQuestions: Number(row.player_b_total || 0),
-    timeSeconds: Number(row.player_b_time_seconds || 0)
+    timeSeconds: Number(row.player_b_time_seconds || 0),
+    timeMs: row.player_b_time_ms !== null && row.player_b_time_ms !== undefined ? Number(row.player_b_time_ms) : undefined
   },
   winnerEmail: String(row.winner_email || 'draw'),
+  voidReason: row.void_reason === 'both-zero' || row.void_reason === 'player-left' ? row.void_reason : undefined,
+  wonBySpeed: Boolean(row.won_by_speed) || undefined,
   wagerType: row.wager_type === 'character' ? 'character' : 'coins',
   wagerCoins: row.wager_coins !== null && row.wager_coins !== undefined ? Number(row.wager_coins) : undefined,
   playerACardId: row.player_a_card_id || undefined,
@@ -160,6 +167,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [outgoingInvite, setOutgoingInvite] = useState<PendingDuelInvite | null>(null);
   const [activeMatch, setActiveMatch] = useState<ActiveDuelMatch | null>(null);
   const [opponentProgress, setOpponentProgress] = useState<OpponentProgressState | null>(null);
+  const [opponentReconnecting, setOpponentReconnecting] = useState(false);
+  const [reconnectGraceSec, setReconnectGraceSec] = useState(15);
   const [lastResult, setLastResult] = useState<DuelMatchRecord | null>(null);
   const [duelHistory, setDuelHistory] = useState<DuelMatchRecord[]>(() => readLocalHistory());
   const [duelError, setDuelError] = useState<string | null>(null);
@@ -179,7 +188,7 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const escrowedMatchesRef = useRef<Set<string>>(new Set());
   const settledMatchesRef = useRef<Set<string>>(new Set());
   const matchSubmissionsRef = useRef<
-    Record<string, Record<string, { score: number; totalQuestions: number; timeSeconds: number }>>
+    Record<string, Record<string, { score: number; totalQuestions: number; timeSeconds: number; timeMs?: number }>>
   >({});
   const opponentDisconnectTimerRef = useRef<number | null>(null);
 
@@ -210,6 +219,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setOutgoingInvite(null);
       setLastResult(null);
       setOpponentProgress({ answeredCount: 0, correctCount: 0 });
+      setOpponentReconnecting(false);
+      setReconnectGraceSec(15);
       setActiveMatch(match);
       activeMatchRef.current = match;
 
@@ -241,6 +252,10 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (settledMatchesRef.current.has(record.id)) return;
       settledMatchesRef.current.add(record.id);
 
+      const isVoid = record.winnerEmail === 'void';
+      const isDraw = record.winnerEmail === 'draw';
+
+      // Always save finalized match outcomes (including void cancellations & reasons) to history
       setDuelHistory((prev) => {
         const merged = mergeDuelRecords([record], prev);
         try {
@@ -250,13 +265,19 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       const currentEmail = userRef.current?.email?.toLowerCase();
-      const isDraw = record.winnerEmail === 'draw';
-      const iWon = !isDraw && currentEmail && record.winnerEmail.toLowerCase() === currentEmail;
+      const iWon = !isVoid && !isDraw && currentEmail && record.winnerEmail.toLowerCase() === currentEmail;
       const meIsA = currentEmail && record.playerA.email.toLowerCase() === currentEmail;
       const myCardId = meIsA ? record.playerACardId : record.playerBCardId;
       const oppCardId = meIsA ? record.playerBCardId : record.playerACardId;
 
-      if (record.wagerType === 'coins' && record.wagerCoins) {
+      if (isVoid) {
+        // Voided match (both scored 0 or a player left mid-match): refund exact stake, record NO win/loss!
+        if (record.wagerType === 'coins' && record.wagerCoins) {
+          addCoins(record.wagerCoins);
+        } else if (record.wagerType === 'character' && myCardId) {
+          grantCharacterCopy(myCardId);
+        }
+      } else if (record.wagerType === 'coins' && record.wagerCoins) {
         if (isDraw) {
           addCoins(record.wagerCoins);
           recordDuelResult('draw');
@@ -282,39 +303,53 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (isSupabaseConfigured) {
+        const basePayload = {
+          p_id: record.id,
+          p_created_at: record.createdAt,
+          p_player_a_email: record.playerA.email,
+          p_player_a_nickname: record.playerA.nickname,
+          p_player_a_equipped_id: record.playerA.equippedCharacterId || '',
+          p_player_a_score: record.playerA.score,
+          p_player_a_total: record.playerA.totalQuestions,
+          p_player_a_time_seconds: record.playerA.timeSeconds,
+          p_player_b_email: record.playerB.email,
+          p_player_b_nickname: record.playerB.nickname,
+          p_player_b_equipped_id: record.playerB.equippedCharacterId || '',
+          p_player_b_score: record.playerB.score,
+          p_player_b_total: record.playerB.totalQuestions,
+          p_player_b_time_seconds: record.playerB.timeSeconds,
+          p_winner_email: record.winnerEmail,
+          p_wager_type: record.wagerType,
+          p_wager_coins: record.wagerCoins ?? null,
+          p_player_a_card_id: record.playerACardId ?? null,
+          p_player_b_card_id: record.playerBCardId ?? null,
+          p_question_type_label_en: record.questionTypeLabelEn,
+          p_question_type_label_ar: record.questionTypeLabelAr,
+          p_question_count: record.questionCount
+        };
         Promise.resolve(
           supabase.rpc('record_duel_match', {
-            p_id: record.id,
-            p_created_at: record.createdAt,
-            p_player_a_email: record.playerA.email,
-            p_player_a_nickname: record.playerA.nickname,
-            p_player_a_equipped_id: record.playerA.equippedCharacterId || '',
-            p_player_a_score: record.playerA.score,
-            p_player_a_total: record.playerA.totalQuestions,
-            p_player_a_time_seconds: record.playerA.timeSeconds,
-            p_player_b_email: record.playerB.email,
-            p_player_b_nickname: record.playerB.nickname,
-            p_player_b_equipped_id: record.playerB.equippedCharacterId || '',
-            p_player_b_score: record.playerB.score,
-            p_player_b_total: record.playerB.totalQuestions,
-            p_player_b_time_seconds: record.playerB.timeSeconds,
-            p_winner_email: record.winnerEmail,
-            p_wager_type: record.wagerType,
-            p_wager_coins: record.wagerCoins ?? null,
-            p_player_a_card_id: record.playerACardId ?? null,
-            p_player_b_card_id: record.playerBCardId ?? null,
-            p_question_type_label_en: record.questionTypeLabelEn,
-            p_question_type_label_ar: record.questionTypeLabelAr,
-            p_question_count: record.questionCount
+            ...basePayload,
+            p_void_reason: record.voidReason ?? null,
+            p_won_by_speed: Boolean(record.wonBySpeed),
+            p_player_a_time_ms: record.playerA.timeMs ?? null,
+            p_player_b_time_ms: record.playerB.timeMs ?? null
           })
-        ).catch(() => {});
+        )
+          .then(({ error }) => {
+            // Fallback to legacy signature if optional columns migration has not been run yet
+            if (error) {
+              return supabase.rpc('record_duel_match', basePayload);
+            }
+          })
+          .catch(() => {});
       }
     },
     [addCoins, grantCharacterCopy, recordDuelResult]
   );
 
   const finalizeRealtimeMatch = useCallback(
-    (match: ActiveDuelMatch, forfeitWinnerId?: string) => {
+    (match: ActiveDuelMatch, voidReason?: 'both-zero' | 'player-left') => {
       if (settledMatchesRef.current.has(match.matchId)) return;
       if (opponentDisconnectTimerRef.current) {
         window.clearTimeout(opponentDisconnectTimerRef.current);
@@ -345,12 +380,13 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
         problemsLength: match.problems.length,
         resA,
         resB,
-        forfeitWinnerId
+        voidReason
       });
 
       setActiveMatch(null);
       activeMatchRef.current = null;
       setOpponentProgress(null);
+      setOpponentReconnecting(false);
       setLastResult(record);
       settleMatchRecord(record, true);
 
@@ -468,12 +504,16 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 window.clearTimeout(opponentDisconnectTimerRef.current);
                 opponentDisconnectTimerRef.current = null;
               }
+              setOpponentReconnecting(false);
             } else if (!opponentDisconnectTimerRef.current) {
+              setOpponentReconnecting(true);
+              setReconnectGraceSec(15);
               opponentDisconnectTimerRef.current = window.setTimeout(() => {
+                setOpponentReconnecting(false);
                 if (alive && activeMatchRef.current?.matchId === currentMatch.matchId) {
-                  finalizeRealtimeMatch(currentMatch, myClientId);
+                  finalizeRealtimeMatch(currentMatch, 'player-left');
                 }
-              }, 5000);
+              }, 15000);
             }
           }
         })
@@ -535,9 +575,10 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
             matchSubmissionsRef.current[currentMatch.matchId] = {};
           }
           matchSubmissionsRef.current[currentMatch.matchId][payload.fromClientId] = {
-            score: Number(payload.score || 0),
+            score: Math.max(0, Number(payload.score || 0)),
             totalQuestions: Number(payload.totalQuestions || currentMatch.problems.length),
-            timeSeconds: Number(payload.timeSeconds || 0)
+            timeSeconds: Number(payload.timeSeconds || 0),
+            timeMs: typeof payload.timeMs === 'number' && payload.timeMs > 0 ? Math.round(payload.timeMs) : undefined
           };
 
           setOpponentProgress((prev) => ({
@@ -552,6 +593,12 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (subs[currentMatch.playerA.clientId] && subs[currentMatch.playerB.clientId]) {
             finalizeRealtimeMatch(currentMatch);
           }
+        })
+        .on('broadcast', { event: 'duel:abort' }, ({ payload }) => {
+          if (!alive || !payload) return;
+          const currentMatch = activeMatchRef.current;
+          if (!currentMatch || payload.matchId !== currentMatch.matchId) return;
+          finalizeRealtimeMatch(currentMatch, 'player-left');
         })
         .subscribe((status) => {
           if (!alive) return;
@@ -649,12 +696,18 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
               score: Number(msg.score || 0),
               timeSeconds: Number(msg.timeSeconds || 0)
             }));
+          } else if (msg.type === 'duel:opponent-reconnecting') {
+            setOpponentReconnecting(true);
+            setReconnectGraceSec(Number(msg.graceSeconds) || 15);
+          } else if (msg.type === 'duel:opponent-reconnected') {
+            setOpponentReconnecting(false);
           } else if (msg.type === 'duel:result' && msg.record) {
             const record: DuelMatchRecord = msg.record;
             const currentMatch = activeMatchRef.current;
             setActiveMatch(null);
             activeMatchRef.current = null;
             setOpponentProgress(null);
+            setOpponentReconnecting(false);
             setLastResult(record);
             settleMatchRecord(record, Boolean(currentMatch));
           }
@@ -933,7 +986,7 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const submitMatchResult = useCallback(
-    (matchId: string, score: number, totalQuestions: number, timeSeconds: number) => {
+    (matchId: string, score: number, totalQuestions: number, timeSeconds: number, timeMs?: number) => {
       if (shouldUseSupabaseRealtime() && realtimeChannelRef.current) {
         const currentMatch = activeMatchRef.current;
         if (!currentMatch || currentMatch.matchId !== matchId) return;
@@ -942,15 +995,16 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
           matchSubmissionsRef.current[matchId] = {};
         }
         matchSubmissionsRef.current[matchId][myClientId] = {
-          score,
+          score: Math.max(0, score),
           totalQuestions,
-          timeSeconds
+          timeSeconds,
+          timeMs
         };
 
         void realtimeChannelRef.current.send({
           type: 'broadcast',
           event: 'duel:finish',
-          payload: { matchId, fromClientId: myClientId, score, totalQuestions, timeSeconds }
+          payload: { matchId, fromClientId: myClientId, score: Math.max(0, score), totalQuestions, timeSeconds, timeMs }
         });
 
         const subs = matchSubmissionsRef.current[matchId];
@@ -959,10 +1013,49 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         return;
       }
-      sendWs({ type: 'duel:finish', matchId, score, totalQuestions, timeSeconds });
+      sendWs({ type: 'duel:finish', matchId, score: Math.max(0, score), totalQuestions, timeSeconds, timeMs });
     },
     [myClientId, finalizeRealtimeMatch, sendWs]
   );
+
+  const abortMatch = useCallback(
+    (matchId: string) => {
+      const currentMatch = activeMatchRef.current;
+      if (!currentMatch || currentMatch.matchId !== matchId) return;
+      if (shouldUseSupabaseRealtime() && realtimeChannelRef.current) {
+        void realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'duel:abort',
+          payload: { matchId, fromClientId: myClientId }
+        });
+        finalizeRealtimeMatch(currentMatch, 'player-left');
+        return;
+      }
+      if (!sendWs({ type: 'duel:abort', matchId })) {
+        finalizeRealtimeMatch(currentMatch, 'player-left');
+      }
+    },
+    [myClientId, finalizeRealtimeMatch, sendWs]
+  );
+
+  // Best-effort abort broadcast if user closes or refreshes tab mid-match
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      const currentMatch = activeMatchRef.current;
+      if (!currentMatch) return;
+      if (shouldUseSupabaseRealtime() && realtimeChannelRef.current) {
+        void realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'duel:abort',
+          payload: { matchId: currentMatch.matchId, fromClientId: myClientId }
+        });
+      } else {
+        sendWs({ type: 'duel:abort', matchId: currentMatch.matchId });
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [myClientId, sendWs]);
 
   const clearDuelError = useCallback(() => setDuelError(null), []);
   const clearLastResult = useCallback(() => setLastResult(null), []);
@@ -976,6 +1069,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       outgoingInvite,
       activeMatch,
       opponentProgress,
+      opponentReconnecting,
+      reconnectGraceSec,
       lastResult,
       duelHistory,
       duelError,
@@ -986,7 +1081,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       acceptInvite,
       declineInvite,
       sendProgress,
-      submitMatchResult
+      submitMatchResult,
+      abortMatch
     }),
     [
       connected,
@@ -996,6 +1092,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       outgoingInvite,
       activeMatch,
       opponentProgress,
+      opponentReconnecting,
+      reconnectGraceSec,
       lastResult,
       duelHistory,
       duelError,
@@ -1006,7 +1104,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       acceptInvite,
       declineInvite,
       sendProgress,
-      submitMatchResult
+      submitMatchResult,
+      abortMatch
     ]
   );
 

@@ -6,28 +6,31 @@ export const AnimatedMathBackground: React.FC = React.memo(() => {
       className="fixed inset-0 pointer-events-none z-0 overflow-hidden select-none"
       style={{ contain: 'strict' }}
     >
-      {/* Daylight subtle stadium warm glow */}
+      {/* Daylight subtle architectural wash */}
       <div
         className="absolute inset-0 dark:hidden"
         style={{
           backgroundImage:
-            'radial-gradient(circle at 14% 8%, rgba(245, 158, 11, 0.14) 0%, transparent 42%), radial-gradient(circle at 86% 88%, rgba(16, 185, 129, 0.10) 0%, transparent 44%)'
+            'radial-gradient(ellipse 80% 50% at 15% -5%, rgba(16, 185, 129, 0.08) 0%, transparent 60%), radial-gradient(ellipse 65% 45% at 88% 100%, rgba(245, 158, 11, 0.07) 0%, transparent 60%)'
         }}
       />
-      {/* Night Stadium floodlight aura */}
+      {/* Night Stadium floodlight atmosphere */}
       <div
         className="hidden dark:block absolute inset-0"
         style={{
           backgroundImage:
-            'radial-gradient(circle at 18% 0%, rgba(16, 185, 129, 0.18) 0%, transparent 46%), radial-gradient(circle at 82% 6%, rgba(245, 158, 11, 0.14) 0%, transparent 42%), radial-gradient(circle at 50% 95%, rgba(14, 165, 233, 0.10) 0%, transparent 50%)'
+            'radial-gradient(ellipse 75% 48% at 20% -6%, rgba(16, 185, 129, 0.14) 0%, transparent 60%), radial-gradient(ellipse 65% 42% at 85% 4%, rgba(245, 158, 11, 0.09) 0%, transparent 55%), radial-gradient(ellipse 70% 50% at 50% 105%, rgba(14, 165, 233, 0.07) 0%, transparent 60%)'
         }}
       />
-
-      {/* Lightweight static mathematical glyphs */}
-      <div className="absolute top-[12%] left-[7%] text-3xl font-black text-amber-500/15 dark:text-amber-400/15 font-mono">+</div>
-      <div className="absolute top-[22%] right-[11%] text-4xl font-black text-rose-500/15 dark:text-rose-400/15 font-mono">×</div>
-      <div className="absolute top-[52%] left-[5%] text-4xl font-black text-sky-500/15 dark:text-sky-400/15 font-mono">÷</div>
-      <div className="absolute top-[70%] right-[8%] text-4xl font-black text-emerald-500/15 dark:text-emerald-400/15 font-mono">−</div>
+      {/* Ultra-subtle fine grid */}
+      <div
+        className="absolute inset-0 opacity-[0.025] dark:opacity-[0.04]"
+        style={{
+          backgroundImage:
+            'linear-gradient(to right, currentColor 1px, transparent 1px), linear-gradient(to bottom, currentColor 1px, transparent 1px)',
+          backgroundSize: '64px 64px'
+        }}
+      />
     </div>
   );
 });

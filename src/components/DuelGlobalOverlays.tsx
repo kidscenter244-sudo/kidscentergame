@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { CHARACTERS, getPlayerPhotoUrl } from '../data/characters';
 import { sounds } from '../utils/audio';
-import { Swords, Clock, Check, X, CornerDownLeft, Trophy, Coins, Sparkles, Loader2, ShieldAlert } from 'lucide-react';
+import { Swords, Clock, Check, X, CornerDownLeft, Trophy, Coins, Loader2, ShieldAlert, Ban, Zap, LogOut } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 const normalizeNumericInput = (raw: string): string => {
@@ -24,7 +24,7 @@ const normalizeNumericInput = (raw: string): string => {
 };
 
 const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
-  const { myClientId, opponentProgress, sendProgress, submitMatchResult } = useDuel();
+  const { myClientId, opponentProgress, opponentReconnecting, reconnectGraceSec, sendProgress, submitMatchResult, abortMatch } = useDuel();
   const { t } = useLanguage();
 
   const meIsA = match.playerA.clientId === myClientId;
@@ -43,6 +43,7 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
   const [timeLeft, setTimeLeft] = useState(hasTimer ? match.examConfig.timeLimitSeconds : 0);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [waitingForOpponent, setWaitingForOpponent] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
 
   const startTimeRef = useRef(Date.now());
   const submittedRef = useRef(false);
@@ -57,9 +58,10 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
   const finishMyRun = (finalCorrect: number) => {
     if (submittedRef.current) return;
     submittedRef.current = true;
-    const elapsed = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
+    const elapsedMs = Math.max(1, Date.now() - startTimeRef.current);
+    const elapsed = Math.max(1, Math.round(elapsedMs / 1000));
     setWaitingForOpponent(true);
-    submitMatchResult(match.matchId, finalCorrect, match.problems.length, elapsed);
+    submitMatchResult(match.matchId, finalCorrect, match.problems.length, elapsed, elapsedMs);
   };
 
   useEffect(() => {
@@ -124,28 +126,83 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
       <div className="w-full max-w-2xl space-y-4 my-auto">
         {/* Live VS Banner */}
         <div className="bg-neutral-900 border-3 border-amber-400 rounded-3xl p-4 text-white shadow-[0_10px_0_0_#000000]">
-          <div className="flex items-center justify-between gap-2 mb-3 text-xs font-black">
-            <span className="px-2.5 py-1 bg-amber-400 text-neutral-900 rounded-xl flex items-center gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs font-semibold">
+            <span className="text-amber-300 flex items-center gap-1.5 whitespace-nowrap">
               <Swords className="w-3.5 h-3.5" />
-              <span>{t('LIVE 1v1 DUEL', 'تحدي 1 ضد 1 مباشر')}</span>
+              <span>{t('Live 1v1 Duel', 'تحدي 1 ضد 1 مباشر')}</span>
             </span>
-            <span className="px-2.5 py-1 bg-neutral-800 border border-neutral-700 rounded-xl font-mono text-amber-300" dir="ltr">
+            <span className="font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
               {match.wagerType === 'coins'
-                ? `🪙 ${(match.wagerCoins * 2).toLocaleString()} ${t('Pot', 'الجائزة')}`
-                : `🃏 ${myCard?.name || 'Card'} vs ${oppCard?.name || 'Card'}`}
+                ? `${(match.wagerCoins * 2).toLocaleString()} ${t('Coins Pot', 'كوين جائزة')}`
+                : `${myCard?.name || 'Card'} vs ${oppCard?.name || 'Card'}`}
             </span>
-            <span
-              className={`px-2.5 py-1 rounded-xl font-mono flex items-center gap-1 ${
-                hasTimer && timeLeft <= 10 ? 'bg-rose-600 text-white animate-pulse' : 'bg-neutral-800 text-white'
-              }`}
-              dir="ltr"
-            >
-              <Clock className="w-3.5 h-3.5" />
-              {hasTimer
-                ? `${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, '0')}`
-                : `∞ ${Math.floor(elapsedSec / 60)}:${String(elapsedSec % 60).padStart(2, '0')}`}
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                className={`px-2.5 py-1 rounded-lg font-mono tabular-nums flex items-center gap-1 ${
+                  hasTimer && timeLeft <= 10 ? 'bg-rose-600 text-white' : 'bg-slate-800 text-white'
+                }`}
+                dir="ltr"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                {hasTimer
+                  ? `${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, '0')}`
+                  : `${Math.floor(elapsedSec / 60)}:${String(elapsedSec % 60).padStart(2, '0')}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playKeyClick();
+                  setConfirmLeave((prev) => !prev);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/70 text-rose-300 border border-slate-700 hover:border-rose-500/60 flex items-center gap-1 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{t('Leave', 'خروج')}</span>
+              </button>
+            </div>
           </div>
+
+          {confirmLeave && (
+            <div className="mb-3 p-3 rounded-xl bg-rose-950/70 border border-rose-500/50 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-rose-100 font-medium">
+                {t(
+                  'Leave mid-match? The duel will be cancelled and both players get refunded.',
+                  'هل تريد الخروج الآن؟ سيتم إلغاء التحدي وإرجاع الرهان للاعبين بدون فوز أو خسارة.'
+                )}
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setConfirmLeave(false)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
+                >
+                  {t('Stay', 'الاستمرار')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playWrong();
+                    abortMatch(match.matchId);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer"
+                >
+                  {t('Cancel Match', 'إلغاء التحدي')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {opponentReconnecting && (
+            <div className="mb-3 p-2.5 rounded-xl bg-amber-950/70 border border-amber-400/60 flex items-center gap-2 text-xs text-amber-200 font-medium">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-amber-400" />
+              <span>
+                {t(
+                  `Opponent connection interrupted — waiting up to ${reconnectGraceSec}s to reconnect...`,
+                  `انقطع اتصال المنافس مؤقتاً — في انتظار إعادة الاتصال خلال ${reconnectGraceSec} ثانية...`
+                )}
+              </span>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {/* Me */}
@@ -352,14 +409,15 @@ export const DuelGlobalOverlays: React.FC = () => {
 
   useEffect(() => {
     if (!lastResult || !user) return;
+    const isVoid = lastResult.winnerEmail === 'void';
     const isDraw = lastResult.winnerEmail === 'draw';
-    const iWon = !isDraw && lastResult.winnerEmail.toLowerCase() === user.email.toLowerCase();
+    const iWon = !isVoid && !isDraw && lastResult.winnerEmail.toLowerCase() === user.email.toLowerCase();
     if (iWon) {
       sounds.playVictoryFanfare();
       try {
         confetti({ particleCount: 90, spread: 75, origin: { y: 0.55 } });
       } catch {}
-    } else if (isDraw) {
+    } else if (isVoid || isDraw) {
       sounds.playCoin();
     } else {
       sounds.playWrong();
@@ -638,36 +696,76 @@ export const DuelGlobalOverlays: React.FC = () => {
 
       {/* 4. 1v1 Match Result Modal */}
       {lastResult && !activeMatch && (
-        <div className="fixed inset-0 z-50 bg-neutral-900/75 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-lg bg-white border-3 border-neutral-900 rounded-3xl shadow-[0_12px_0_0_#171717] overflow-hidden my-auto animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden my-auto">
             {(() => {
+              const isVoid = lastResult.winnerEmail === 'void';
               const isDraw = lastResult.winnerEmail === 'draw';
-              const iWon = !isDraw && user && lastResult.winnerEmail.toLowerCase() === user.email.toLowerCase();
+              const iWon = !isVoid && !isDraw && user && lastResult.winnerEmail.toLowerCase() === user.email.toLowerCase();
               const meIsA = user && lastResult.playerA.email.toLowerCase() === user.email.toLowerCase();
               const oppCardId = meIsA ? lastResult.playerBCardId : lastResult.playerACardId;
               const oppCard = CHARACTERS.find((c) => c.id === oppCardId);
               const myCardId = meIsA ? lastResult.playerACardId : lastResult.playerBCardId;
               const myCard = CHARACTERS.find((c) => c.id === myCardId);
+              const formatPlayerTime = (p: typeof lastResult.playerA) =>
+                typeof p.timeMs === 'number' && p.timeMs > 0
+                  ? `${(p.timeMs / 1000).toFixed(1)}s`
+                  : `${p.timeSeconds}s`;
 
               return (
                 <>
                   <div
-                    className={`p-6 text-center border-b-2 border-neutral-900 ${
-                      isDraw ? 'bg-sky-300' : iWon ? 'bg-amber-400' : 'bg-rose-200'
+                    className={`p-6 text-center border-b border-slate-200 dark:border-slate-800 ${
+                      isVoid
+                        ? 'bg-slate-100 dark:bg-slate-800'
+                        : isDraw
+                        ? 'bg-sky-50 dark:bg-sky-950/50'
+                        : iWon
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40'
+                        : 'bg-rose-50 dark:bg-rose-950/40'
                     }`}
                   >
-                    <div className="w-14 h-14 rounded-2xl bg-white border-2 border-neutral-900 mx-auto mb-2 flex items-center justify-center shadow-sm">
-                      {isDraw ? <Sparkles className="w-8 h-8 text-sky-600" /> : <Trophy className={`w-8 h-8 ${iWon ? 'text-amber-500' : 'text-rose-500'}`} />}
+                    <div className="w-12 h-12 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 mx-auto mb-3 flex items-center justify-center">
+                      {isVoid ? (
+                        <Ban className="w-6 h-6 text-slate-600 dark:text-slate-300" />
+                      ) : isDraw ? (
+                        <Zap className="w-6 h-6 text-sky-600 dark:text-sky-400" />
+                      ) : (
+                        <Trophy
+                          className={`w-6 h-6 ${
+                            iWon ? 'text-amber-500' : 'text-rose-500'
+                          }`}
+                        />
+                      )}
                     </div>
-                    <h3 className="text-2xl sm:text-3xl font-black text-neutral-900">
-                      {isDraw
-                        ? t("It's a Draw! Stakes Refunded", 'تعادل! تم إرجاع الرهان')
+                    <h3 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+                      {isVoid
+                        ? t('Match Cancelled', 'تم إلغاء التحدي')
+                        : isDraw
+                        ? t("Exact Tie — Stakes Refunded", 'تعادل تام — تم إرجاع الرهان')
                         : iWon
-                        ? t('VICTORY! You Won the Duel!', 'فوز ساحق! انتصرت في التحدي!')
-                        : t('Duel Finished — Better Luck Next Time', 'انتهى التحدي — حظ أوفر المرة القادمة')}
+                        ? t('Victory — You Won the Duel', 'فوز مستحق في التحدي')
+                        : t('Match Finished', 'انتهى التحدي')}
                     </h3>
-                    <p className="text-xs font-bold text-neutral-800 mt-1">
-                      {lang === 'ar' ? lastResult.questionTypeLabelAr : lastResult.questionTypeLabelEn}
+                    <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
+                      {isVoid
+                        ? lastResult.voidReason === 'both-zero'
+                          ? t(
+                              'Both players scored 0. Nobody wins or loses.',
+                              'الاتنين جابوا صفر — محدش كسب ومحدش خسر.'
+                            )
+                          : t(
+                              'A player left mid-match. Nobody wins or loses.',
+                              'أحد اللاعبين خرج في منتصف التحدي — تم إلغاء النتيجة.'
+                            )
+                        : lastResult.wonBySpeed
+                        ? t(
+                            'Same score — winner decided by fastest finish time.',
+                            'نفس النتيجة — الفائز هو الأسرع في إنهاء التحدي.'
+                          )
+                        : lang === 'ar'
+                        ? lastResult.questionTypeLabelAr
+                        : lastResult.questionTypeLabelEn}
                     </p>
                   </div>
 
@@ -675,22 +773,26 @@ export const DuelGlobalOverlays: React.FC = () => {
                     {/* Scoreboard */}
                     <div className="grid grid-cols-2 gap-3 text-center">
                       {[lastResult.playerA, lastResult.playerB].map((p, idx) => {
-                        const isWinner = lastResult.winnerEmail.toLowerCase() === p.email.toLowerCase();
+                        const isWinner =
+                          !isVoid && !isDraw && lastResult.winnerEmail.toLowerCase() === p.email.toLowerCase();
                         return (
                           <div
                             key={idx}
-                            className={`p-3 rounded-2xl border-2 ${
-                              isWinner ? 'bg-amber-50 border-amber-500' : 'bg-neutral-50 border-neutral-300'
+                            className={`p-4 rounded-xl border ${
+                              isWinner
+                                ? 'bg-amber-50 dark:bg-amber-950/25 border-amber-400 dark:border-amber-500/60'
+                                : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
                             }`}
                           >
-                            <span className="text-xs font-black text-neutral-900 block truncate">
-                              {isWinner ? '👑 ' : ''}{p.nickname}
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 block truncate">
+                              {isWinner ? `${t('Winner · ', 'الفائز · ')}` : ''}
+                              {p.nickname}
                             </span>
-                            <span className="font-mono text-2xl font-black text-neutral-900 block mt-1" dir="ltr">
+                            <span className="font-mono tabular-nums text-2xl font-bold text-slate-900 dark:text-white block mt-1" dir="ltr">
                               {p.score}/{p.totalQuestions}
                             </span>
-                            <span className="text-[11px] font-mono font-bold text-neutral-500" dir="ltr">
-                              ⏱️ {p.timeSeconds}s
+                            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 block mt-0.5" dir="ltr">
+                              {formatPlayerTime(p)}
                             </span>
                           </div>
                         );
@@ -698,36 +800,36 @@ export const DuelGlobalOverlays: React.FC = () => {
                     </div>
 
                     {/* Payout Banner */}
-                    <div className="p-4 bg-neutral-900 text-white rounded-2xl text-center space-y-1">
+                    <div className="p-4 bg-slate-900 dark:bg-slate-950 border border-slate-800 text-white rounded-xl text-center">
                       {lastResult.wagerType === 'coins' && lastResult.wagerCoins ? (
-                        isDraw ? (
-                          <span className="font-black text-sm text-sky-300">
-                            🪙 {lastResult.wagerCoins.toLocaleString()} {t('Coins Returned', 'عملة عادت لرصيدك')}
+                        isVoid || isDraw ? (
+                          <span className="font-semibold text-sm text-sky-300 tabular-nums">
+                            {lastResult.wagerCoins.toLocaleString()} {t('coins refunded to both players', 'كوين رجعت لرصيد اللاعبين')}
                           </span>
                         ) : iWon ? (
-                          <span className="font-black text-base text-amber-400">
-                            🪙 +{(lastResult.wagerCoins * 2).toLocaleString()} {t('Coins Added (+', 'عملة أضيفت لرصيدك (ربح صافي +')}
-                            {lastResult.wagerCoins.toLocaleString()})!
+                          <span className="font-semibold text-base text-amber-300 tabular-nums">
+                            +{(lastResult.wagerCoins * 2).toLocaleString()} {t('coins added (+', 'كوين أضيفت لرصيدك (صافي +')}
+                            {lastResult.wagerCoins.toLocaleString()})
                           </span>
                         ) : (
-                          <span className="font-black text-sm text-rose-400">
-                            🪙 -{lastResult.wagerCoins.toLocaleString()} {t('Coins Lost in Wager', 'عملة خسرها الرهان')}
+                          <span className="font-semibold text-sm text-rose-300 tabular-nums">
+                            -{lastResult.wagerCoins.toLocaleString()} {t('coins lost in wager', 'كوين خسرها الرهان')}
                           </span>
                         )
-                      ) : isDraw ? (
-                        <span className="font-black text-sm text-sky-300">
-                          🃏 {myCard?.name} {t('returned to your locker.', 'عاد إلى خزنتك.')}
+                      ) : isVoid || isDraw ? (
+                        <span className="font-semibold text-sm text-sky-300">
+                          {myCard?.name || t('Card', 'بطاقتك')} {t('returned safely to your locker.', 'عادت بأمان إلى خزنتك.')}
                         </span>
                       ) : iWon && oppCard ? (
                         <div className="flex items-center justify-center gap-3">
-                          <img src={getPlayerPhotoUrl(oppCard)} alt={oppCard.name} className="w-10 h-10 rounded-xl object-cover object-top border border-amber-400" />
-                          <span className="font-black text-sm text-amber-400">
-                            {t(`You won ${oppCard.name} into your Locker!`, `ربحت بطاقة ${oppCard.name} وأضيفت للاعبيك!`)}
+                          <img src={getPlayerPhotoUrl(oppCard)} alt={oppCard.name} className="w-10 h-10 rounded-lg object-cover object-top border border-amber-400" />
+                          <span className="font-semibold text-sm text-amber-300">
+                            {t(`You won ${oppCard.name} into your Locker.`, `ربحت بطاقة ${oppCard.name} وأضيفت للاعبيك.`)}
                           </span>
                         </div>
                       ) : (
-                        <span className="font-black text-sm text-rose-400">
-                          🃏 {t(`You lost ${myCard?.name || 'your player card'}.`, `خسرت بطاقة ${myCard?.name || 'لاعبك'}.`)}
+                        <span className="font-semibold text-sm text-rose-300">
+                          {t(`You lost ${myCard?.name || 'your player card'}.`, `خسرت بطاقة ${myCard?.name || 'لاعبك'}.`)}
                         </span>
                       )}
                     </div>
@@ -737,7 +839,7 @@ export const DuelGlobalOverlays: React.FC = () => {
                         sounds.playKeyClick();
                         clearLastResult();
                       }}
-                      className="w-full py-3.5 bg-amber-400 hover:bg-amber-500 text-neutral-900 border-2 border-neutral-900 rounded-2xl font-black text-sm uppercase shadow-[0_4px_0_0_#171717] cursor-pointer"
+                      className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl font-bold text-sm cursor-pointer transition-colors"
                     >
                       {t('Back to Arena', 'العودة للساحة')}
                     </button>

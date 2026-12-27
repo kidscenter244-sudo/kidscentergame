@@ -91,6 +91,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
     };
 
     for (const m of duelHistory) {
+      if (m.winnerEmail === 'void') continue;
       const rowA = ensure(m.playerA);
       const rowB = ensure(m.playerB);
       rowA.matches += 1;
@@ -280,38 +281,56 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Header Banner */}
-      <div className="bg-gradient-to-r from-neutral-900 via-rose-950 to-neutral-900 border-3 border-neutral-900 rounded-3xl p-6 sm:p-8 shadow-[0_8px_0_0_#171717] text-white flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-2 px-3 py-1 bg-rose-500 text-white rounded-xl text-xs font-black uppercase">
-            <Swords className="w-3.5 h-3.5" />
-            <span>{t('Live 1v1 Math Duels', 'تحديات 1 ضد 1 المباشرة')}</span>
-            <span className="ml-1 px-1.5 py-0.5 rounded bg-neutral-900 text-[10px]" dir="ltr">
-              {connected ? `🟢 ${onlinePlayers.length} ${t('Online', 'متصل')}` : t('Connecting...', 'جاري الاتصال...')}
-            </span>
+      <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 text-white shadow-xl">
+        <img
+          src="/src/assets/images/duel_rivalry_banner_1798409883698.jpg"
+          alt="Stadium duel tunnel"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover opacity-45"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-950/75 to-slate-950/45" />
+        <div className="relative z-10 p-6 sm:p-8 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
+          <div className="space-y-2.5 max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 font-medium">
+              <span>{t('Live 1v1 Math Duels', 'تحديات 1 ضد 1 المباشرة')}</span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-300 tabular-nums" dir="ltr">
+                <span className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                {connected ? `${onlinePlayers.length} ${t('Online', 'متصل')}` : t('Connecting...', 'جاري الاتصال...')}
+              </span>
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white [text-wrap:balance]">
+              {t('1v1 Duel Arena', 'حلبة التحدي 1 ضد 1')}
+            </h1>
+            <p className="text-sm text-slate-300 max-w-xl leading-relaxed">
+              {t(
+                'Challenge any online player for 200 to 1,500 coins or wager a player card.',
+                'اختر أي لاعب متصل الآن وراهن من 200 حتى 1,500 كوين أو على بطاقة لاعب.'
+              )}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-amber-200/90">
+              <span>{t('0–0 cancels & refunds', '0–0 يلغي ويرجع الرهان')}</span>
+              <span aria-hidden="true" className="text-slate-500">·</span>
+              <span>{t('Leaving mid-match cancels & refunds', 'الخروج في المنتصف يلغي ويرجع الرهان')}</span>
+              <span aria-hidden="true" className="text-slate-500">·</span>
+              <span>{t('Tie goes to fastest finisher', 'التعادل يُحسم للأسرع')}</span>
+            </div>
           </div>
-          <h1 className="text-2xl sm:text-4xl font-black tracking-tight">
-            {t('1v1 Duel Arena ⚔️', 'حلبة التحدي 1 ضد 1 ⚔️')}
-          </h1>
-          <p className="text-xs sm:text-sm font-semibold text-neutral-300 max-w-xl">
-            {t(
-              'Pick any online player right now! Wager between 200 and 1,500 coins or put your football star card on the line — winner takes all!',
-              'اختر أي لاعب فاتح الموقع الآن! راهن من 200 حتى 1,500 كوين أو راهن على بطاقة لاعبك — والفائز يأخذ كل شيء!'
-            )}
-          </p>
-        </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="bg-neutral-800 border-2 border-neutral-700 px-4 py-2.5 rounded-2xl text-center">
-            <span className="text-[10px] font-black uppercase text-neutral-400 block">{t('1v1 Record', 'سجلك')}</span>
-            <span className="font-mono text-lg font-black text-amber-400" dir="ltr">
-              {user?.stats?.duelWins || 0}W - {user?.stats?.duelLosses || 0}L
-            </span>
-          </div>
-          <div className="bg-neutral-800 border-2 border-neutral-700 px-4 py-2.5 rounded-2xl text-center">
-            <span className="text-[10px] font-black uppercase text-neutral-400 block">{t('Your Coins', 'عملاتك')}</span>
-            <span className="font-mono text-lg font-black text-white" dir="ltr">
-              🪙 {(user?.coins ?? 0).toLocaleString()}
-            </span>
+          <div className="flex items-center gap-4 shrink-0 border-t lg:border-t-0 lg:border-l border-white/15 pt-4 lg:pt-0 lg:pl-6 w-full lg:w-auto">
+            <div>
+              <span className="text-xs text-slate-400 block">{t('1v1 Record', 'سجلك')}</span>
+              <span className="font-mono tabular-nums text-xl font-bold text-amber-400 block mt-0.5" dir="ltr">
+                {user?.stats?.duelWins || 0}W - {user?.stats?.duelLosses || 0}L
+              </span>
+            </div>
+            <div className="w-px h-9 bg-white/15" />
+            <div>
+              <span className="text-xs text-slate-400 block">{t('Your Coins', 'عملاتك')}</span>
+              <span className="font-mono tabular-nums text-xl font-bold text-white block mt-0.5" dir="ltr">
+                {(user?.coins ?? 0).toLocaleString()}
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -527,65 +546,91 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
             ) : (
               <div className="space-y-3">
                 {duelHistory.map((m) => {
-                  const aWon = m.winnerEmail.toLowerCase() === m.playerA.email.toLowerCase();
-                  const bWon = m.winnerEmail.toLowerCase() === m.playerB.email.toLowerCase();
+                  const isVoid = m.winnerEmail === 'void';
+                  const isDraw = m.winnerEmail === 'draw';
+                  const aWon = !isVoid && !isDraw && m.winnerEmail.toLowerCase() === m.playerA.email.toLowerCase();
+                  const bWon = !isVoid && !isDraw && m.winnerEmail.toLowerCase() === m.playerB.email.toLowerCase();
                   const cardA = CHARACTERS.find((c) => c.id === m.playerACardId);
                   const cardB = CHARACTERS.find((c) => c.id === m.playerBCardId);
                   const avA = CHARACTERS.find((c) => c.id === m.playerA.equippedCharacterId);
                   const avB = CHARACTERS.find((c) => c.id === m.playerB.equippedCharacterId);
+                  const fmtTime = (p: typeof m.playerA) =>
+                    typeof p.timeMs === 'number' && p.timeMs > 0 ? `${(p.timeMs / 1000).toFixed(1)}s` : `${p.timeSeconds}s`;
 
                   return (
                     <div
                       key={m.id}
-                      className="border-2 border-neutral-900 rounded-2xl p-4 bg-neutral-50 space-y-3"
+                      className={`border rounded-2xl p-4 space-y-3 transition-colors ${
+                        isVoid
+                          ? 'bg-slate-100/90 dark:bg-slate-800/60 border-slate-300 dark:border-slate-700'
+                          : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-700/80'
+                      }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         {/* Player A vs Player B & Score */}
                         <div className="flex items-center gap-2 flex-wrap">
-                          <div className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${aWon ? 'bg-amber-100 border-amber-500 font-black' : 'bg-white border-neutral-300'}`}>
-                            <div className="w-6 h-6 rounded-md overflow-hidden bg-neutral-900 shrink-0 flex items-center justify-center">
+                          <div className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${aWon ? 'bg-amber-100 dark:bg-amber-950/40 border-amber-500 font-bold' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
+                            <div className="w-6 h-6 rounded-md overflow-hidden bg-slate-900 shrink-0 flex items-center justify-center">
                               {avA ? <img src={getPlayerPhotoUrl(avA)} alt={m.playerA.nickname} className="w-full h-full object-cover object-top" /> : '⚽'}
                             </div>
-                            <span className="text-xs text-neutral-900">{aWon ? '👑 ' : ''}{m.playerA.nickname}</span>
+                            <span className="text-xs text-slate-900 dark:text-slate-100">{aWon ? '👑 ' : ''}{m.playerA.nickname}</span>
                           </div>
 
-                          <span className="font-mono font-black text-sm px-2.5 py-1 bg-neutral-900 text-amber-300 rounded-xl" dir="ltr">
+                          <span className="font-mono tabular-nums font-bold text-sm px-2.5 py-1 bg-slate-900 dark:bg-slate-950 text-amber-300 rounded-xl" dir="ltr">
                             {m.playerA.score}/{m.playerA.totalQuestions} — {m.playerB.score}/{m.playerB.totalQuestions}
                           </span>
 
-                          <div className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${bWon ? 'bg-amber-100 border-amber-500 font-black' : 'bg-white border-neutral-300'}`}>
-                            <div className="w-6 h-6 rounded-md overflow-hidden bg-neutral-900 shrink-0 flex items-center justify-center">
+                          <div className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${bWon ? 'bg-amber-100 dark:bg-amber-950/40 border-amber-500 font-bold' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
+                            <div className="w-6 h-6 rounded-md overflow-hidden bg-slate-900 shrink-0 flex items-center justify-center">
                               {avB ? <img src={getPlayerPhotoUrl(avB)} alt={m.playerB.nickname} className="w-full h-full object-cover object-top" /> : '⚽'}
                             </div>
-                            <span className="text-xs text-neutral-900">{bWon ? '👑 ' : ''}{m.playerB.nickname}</span>
+                            <span className="text-xs text-slate-900 dark:text-slate-100">{bWon ? '👑 ' : ''}{m.playerB.nickname}</span>
                           </div>
+
+                          {isVoid && (
+                            <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                              {m.voidReason === 'both-zero'
+                                ? t('Cancelled · Both scored 0', 'ملغاة · التعادل صفر–صفر')
+                                : t('Cancelled · Player left', 'ملغاة · خروج لاعب')}
+                            </span>
+                          )}
+                          {isDraw && (
+                            <span className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+                              {t('Exact Tie · Refunded', 'تعادل تام · استرجاع')}
+                            </span>
+                          )}
+                          {!isVoid && !isDraw && m.wonBySpeed && (
+                            <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              {t('Won by speed', 'فوز بالسرعة')}
+                            </span>
+                          )}
                         </div>
 
-                        <span className="text-[10px] font-bold text-neutral-500">
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                           {new Date(m.createdAt).toLocaleString()}
                         </span>
                       </div>
 
                       {/* Stake & Question Type Metadata */}
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-bold text-neutral-700 pt-2 border-t border-neutral-200">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-200 dark:border-slate-700/70">
                         <span>
                           {t('Played For:', 'الرهان:')}{' '}
-                          <strong className="text-amber-700">
+                          <strong className="text-amber-600 dark:text-amber-400">
                             {m.wagerType === 'coins' && m.wagerCoins
-                              ? `🪙 ${m.wagerCoins.toLocaleString()} ${t('Coins Each', 'عملة لكل لاعب')}`
-                              : `🃏 ${cardA?.name || 'Card'} vs ${cardB?.name || 'Card'}`}
+                              ? `${m.wagerCoins.toLocaleString()} ${t('Coins Each', 'عملة لكل لاعب')}`
+                              : `${cardA?.name || 'Card'} vs ${cardB?.name || 'Card'}`}
                           </strong>
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>
                           {t('Questions:', 'نوع الأسئلة:')}{' '}
-                          <strong className="text-neutral-900">
+                          <strong className="text-slate-900 dark:text-white">
                             {lang === 'ar' ? m.questionTypeLabelAr : m.questionTypeLabelEn}
                           </strong>
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono text-[11px] text-neutral-500" dir="ltr">
-                          ⏱️ {m.playerA.timeSeconds}s vs {m.playerB.timeSeconds}s
+                        <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400" dir="ltr">
+                          {fmtTime(m.playerA)} vs {fmtTime(m.playerB)}
                         </span>
                       </div>
                     </div>

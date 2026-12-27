@@ -142,9 +142,9 @@ export function buildDuelMatchRecord(params: {
   playerBCardId?: string;
   examConfig: DuelExamConfig;
   problemsLength: number;
-  resA: { score: number; totalQuestions: number; timeSeconds: number };
-  resB: { score: number; totalQuestions: number; timeSeconds: number };
-  forfeitWinnerId?: string;
+  resA: { score: number; totalQuestions: number; timeSeconds: number; timeMs?: number };
+  resB: { score: number; totalQuestions: number; timeSeconds: number; timeMs?: number };
+  voidReason?: 'both-zero' | 'player-left';
 }): DuelMatchRecord {
   const {
     matchId,
@@ -158,20 +158,36 @@ export function buildDuelMatchRecord(params: {
     problemsLength,
     resA,
     resB,
-    forfeitWinnerId
+    voidReason
   } = params;
 
-  let winnerEmail: string | 'draw' = 'draw';
-  if (forfeitWinnerId) {
-    winnerEmail = forfeitWinnerId === playerA.clientId ? playerA.email : playerB.email;
+  let winnerEmail: string | 'draw' | 'void' = 'draw';
+  let resolvedVoidReason: 'both-zero' | 'player-left' | undefined = undefined;
+  let wonBySpeed = false;
+
+  if (voidReason) {
+    winnerEmail = 'void';
+    resolvedVoidReason = voidReason;
+  } else if (resA.score === 0 && resB.score === 0) {
+    winnerEmail = 'void';
+    resolvedVoidReason = 'both-zero';
   } else if (resA.score > resB.score) {
     winnerEmail = playerA.email;
   } else if (resB.score > resA.score) {
     winnerEmail = playerB.email;
-  } else if (resA.timeSeconds < resB.timeSeconds) {
-    winnerEmail = playerA.email;
-  } else if (resB.timeSeconds < resA.timeSeconds) {
-    winnerEmail = playerB.email;
+  } else {
+    // Same positive score: fastest finisher wins!
+    const metricA = typeof resA.timeMs === 'number' && typeof resB.timeMs === 'number' ? resA.timeMs : resA.timeSeconds;
+    const metricB = typeof resA.timeMs === 'number' && typeof resB.timeMs === 'number' ? resB.timeMs : resB.timeSeconds;
+    if (metricA < metricB) {
+      winnerEmail = playerA.email;
+      wonBySpeed = true;
+    } else if (metricB < metricA) {
+      winnerEmail = playerB.email;
+      wonBySpeed = true;
+    } else {
+      winnerEmail = 'draw';
+    }
   }
 
   return {
@@ -183,7 +199,8 @@ export function buildDuelMatchRecord(params: {
       equippedCharacterId: playerA.equippedCharacterId,
       score: resA.score,
       totalQuestions: resA.totalQuestions,
-      timeSeconds: resA.timeSeconds
+      timeSeconds: resA.timeSeconds,
+      timeMs: resA.timeMs
     },
     playerB: {
       email: playerB.email,
@@ -191,9 +208,12 @@ export function buildDuelMatchRecord(params: {
       equippedCharacterId: playerB.equippedCharacterId,
       score: resB.score,
       totalQuestions: resB.totalQuestions,
-      timeSeconds: resB.timeSeconds
+      timeSeconds: resB.timeSeconds,
+      timeMs: resB.timeMs
     },
     winnerEmail,
+    voidReason: resolvedVoidReason,
+    wonBySpeed: wonBySpeed || undefined,
     wagerType,
     wagerCoins: wagerType === 'coins' ? wagerCoins : undefined,
     playerACardId: wagerType === 'character' ? playerACardId : undefined,
@@ -203,3 +223,57 @@ export function buildDuelMatchRecord(params: {
     questionCount: problemsLength
   };
 }
+
+export interface ValidatedDuelSubmission {
+  score: number;
+  totalQuestions: number;
+  timeSeconds: number;
+  timeMs: number;
+  accepted: boolean;
+  reason?: 'duplicate' | 'invalid-participant';
+}
+
+export function validateDuelSubmission(params: {
+  senderId: string;
+  playerAId: string;
+  playerBId: string;
+  alreadySubmitted: boolean;
+  maxQuestions: number;
+  rawScore: unknown;
+  rawTimeMs?: unknown;
+  startedAtMs: number;
+  nowMs: number;
+}): ValidatedDuelSubmission {
+  const { senderId, playerAId, playerBId, alreadySubmitted, maxQuestions, rawScore, rawTimeMs, startedAtMs, nowMs } = params;
+  const totalQuestions = Math.max(0, Math.floor(Number(maxQuestions) || 0));
+
+  if (senderId !== playerAId && senderId !== playerBId) {
+    return { score: 0, totalQuestions, timeSeconds: 1, timeMs: 100, accepted: false, reason: 'invalid-participant' };
+  }
+  if (alreadySubmitted) {
+    return { score: 0, totalQuestions, timeSeconds: 1, timeMs: 100, accepted: false, reason: 'duplicate' };
+  }
+
+  const numericScore = Number(rawScore);
+  const clampedScore = Number.isFinite(numericScore)
+    ? Math.max(0, Math.min(totalQuestions, Math.floor(numericScore)))
+    : 0;
+
+  const serverElapsedMs = Math.max(100, Math.round(nowMs - startedAtMs));
+  const candidateMs = Number(rawTimeMs);
+  // Accept client precision only when it stays within realistic server elapsed bounds
+  const timeMs =
+    Number.isFinite(candidateMs) && candidateMs >= serverElapsedMs * 0.5 && candidateMs <= serverElapsedMs + 5000
+      ? Math.round(candidateMs)
+      : serverElapsedMs;
+  const timeSeconds = Math.max(1, Math.round(timeMs / 1000));
+
+  return {
+    score: clampedScore,
+    totalQuestions,
+    timeSeconds,
+    timeMs,
+    accepted: true
+  };
+}
+

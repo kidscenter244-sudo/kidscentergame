@@ -253,88 +253,152 @@ export const MathTrainingArena: React.FC<MathTrainingArenaProps> = ({ onStartQui
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Active Equipped Player Card */}
-      <div className="bg-white dark:bg-slate-900 border-2 border-neutral-900 dark:border-slate-700 rounded-3xl p-4 sm:p-5 shadow-[0_6px_0_0_#171717] dark:shadow-none flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          {equippedHero ? (
-            <>
-              <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border-2 border-neutral-900 dark:border-amber-400/70 overflow-hidden bg-neutral-900 shadow-sm shrink-0">
-                <img src={getPlayerPhotoUrl(equippedHero)} alt={equippedHero.name} referrerPolicy="no-referrer" className="w-full h-full object-cover object-top" />
-                {equippedHero.hasBallonDor && (
-                  <span className="absolute bottom-0 right-0 bg-amber-400 text-neutral-950 text-[10px] font-black px-1 rounded-tl border-t border-l border-neutral-900">
-                    🏆
-                  </span>
-                )}
-              </div>
-              <div>
-                <div className="flex items-center gap-2 text-xs font-bold text-amber-700 dark:text-amber-300">
-                  <span>{t('Equipped Champion', 'بطلك المجهّز')}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono text-neutral-500 dark:text-slate-400">{equippedHero.tier}</span>
-                </div>
-                <h2 className="text-base sm:text-lg font-black text-neutral-900 dark:text-white mt-0.5 leading-tight">{equippedHero.name}</h2>
-                {equippedHero.ballonDorPower ? (
-                  <p className="text-xs font-bold text-neutral-600 dark:text-slate-300 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                    <span>{t('Perk:', 'الميزة:')}</span>
-                    <span className="text-amber-700 dark:text-amber-300 font-black">{equippedHero.ballonDorPower.name}</span>
-                    <span className="font-mono text-[11px] text-neutral-500 dark:text-slate-400">
-                      ({equippedHero.ballonDorPower.badge})
-                    </span>
-                  </p>
-                ) : (
-                  <p className="text-xs font-semibold text-neutral-500 dark:text-slate-400 mt-0.5">
-                    {t('Ready for Mental Math & Live 1v1 Duels', 'جاهز لتحديات الحساب ومواجهات 1 ضد 1')}
-                  </p>
-                )}
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center gap-3">
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border-2 border-dashed border-neutral-400 dark:border-slate-600 bg-neutral-100 dark:bg-slate-800 flex items-center justify-center text-2xl">
-                ⚽
-              </div>
-              <div>
-                <p className="text-xs font-bold text-neutral-500 dark:text-slate-400">
-                  {t('Starter Slot', 'البطل الأساسي')}
-                </p>
-                <h2 className="text-base sm:text-lg font-black text-neutral-900 dark:text-white">
-                  {t('Choose Your First Player', 'اختر أول لاعب لك')}
-                </h2>
-                <p className="text-xs font-semibold text-neutral-500 dark:text-slate-400 mt-0.5">
-                  {t(
-                    'Unlock a player in Packs or Stars to represent your club.',
-                    'افتح لاعباً من الباكات أو خزنة اللاعبين ليمثلك في الساحة.'
-                  )}
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
+      {/* Editorial Stadium Hero Banner */}
+      <div className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-950 text-white shadow-xl">
+        <img
+          src="/src/assets/images/stadium_arena_hero_1798409883096.jpg"
+          alt="Stadium Arena"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover opacity-50"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-950/75 to-slate-950/40" />
 
-        <div className="flex flex-wrap items-center gap-2 self-end lg:self-center">
-          {onQuickNavigate && (
-            <button
-              type="button"
-              onClick={() => {
-                sounds.playKeyClick();
-                onQuickNavigate('missions');
-              }}
-              className="px-3.5 py-2 bg-amber-400 hover:bg-amber-300 text-neutral-950 border-2 border-neutral-900 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-[0_3px_0_0_#171717] active:translate-y-0.5 whitespace-nowrap"
-            >
-              <Gift className="w-3.5 h-3.5" />
-              <span>{t('Spin & Missions', 'عجلة الحظ والمهام')}</span>
-            </button>
-          )}
-          <div className="bg-amber-50 dark:bg-slate-800 border-2 border-neutral-900 dark:border-amber-400/60 px-3.5 py-1.5 rounded-2xl font-mono text-center">
-            <span className="text-[9px] font-black uppercase text-amber-800 dark:text-amber-300 block">
-              {t('Balance', 'الرصيد')}
-            </span>
-            <span className="text-sm font-black text-amber-950 dark:text-white" dir="ltr">
-              🪙 {(user?.coins ?? 0).toLocaleString()}
-            </span>
+        <div className="relative z-10 p-6 sm:p-8 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-white/25 overflow-hidden bg-slate-900 shrink-0 flex items-center justify-center">
+              {equippedHero ? (
+                <img
+                  src={getPlayerPhotoUrl(equippedHero)}
+                  alt={equippedHero.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover object-top"
+                />
+              ) : (
+                <span className="text-3xl font-bold text-slate-400">XI</span>
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs text-emerald-300 font-medium">
+                <span>{t('Mental Math & Squad Arena', 'ساحة الحساب والتشكيلة')}</span>
+                {equippedHero && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-amber-300">{equippedHero.tier}</span>
+                  </>
+                )}
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5 truncate">
+                {equippedHero ? equippedHero.name : t('Training Arena', 'ساحة التدريب')}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-lg">
+                {equippedHero?.ballonDorPower
+                  ? `${equippedHero.ballonDorPower.name} · ${equippedHero.ballonDorPower.badge || ''}`
+                  : t(
+                      'Train mental speed, earn coins, and compete in live 1v1 duels.',
+                      'درّب سرعتك الذهنية، اكسب الكوينز، وتنافس في تحديات 1 ضد 1 المباشرة.'
+                    )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0 w-full lg:w-auto lg:justify-end">
+            {onQuickNavigate && (
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playKeyClick();
+                  onQuickNavigate('missions');
+                }}
+                className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 font-semibold text-xs sm:text-sm flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <Gift className="w-4 h-4 text-amber-300" />
+                <span>{t('Missions', 'المهام')}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
+
+      {/* Player Dashboard Overview Strip */}
+      {(() => {
+        const solved = user?.stats?.totalSolved || 0;
+        const correct = user?.stats?.totalCorrect || 0;
+        const accuracy = solved > 0 ? Math.round((correct / solved) * 100) : 0;
+        const xpTotal = solved * 15 + Math.floor((user?.stats?.totalCoinsEarned || 0) / 10);
+        const level = Math.max(1, Math.floor(xpTotal / 500) + 1);
+        const xpInLevel = xpTotal % 500;
+        const xpPct = Math.min(100, Math.round((xpInLevel / 500) * 100));
+        const dWins = user?.stats?.duelWins || 0;
+        const dLosses = user?.stats?.duelLosses || 0;
+        const dTotal = dWins + dLosses;
+        const winRate = dTotal > 0 ? Math.round((dWins / dTotal) * 100) : 0;
+
+        return (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {/* Level & XP Progress */}
+            <div className="col-span-2 lg:col-span-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-500 dark:text-slate-400">
+                  {t('Player Level', 'مستوى اللاعب')}
+                </span>
+                <span className="font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+                  LVL {level}
+                </span>
+              </div>
+              <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-500 to-amber-400 rounded-full transition-all duration-500"
+                  style={{ width: `${xpPct}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400" dir="ltr">
+                <span>{xpInLevel}/500 XP</span>
+                <span>{xpPct}%</span>
+              </div>
+            </div>
+
+            {/* Balance */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                {t('Coins Balance', 'رصيد الكوينز')}
+              </span>
+              <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-amber-600 dark:text-amber-400 block mt-1" dir="ltr">
+                {(user?.coins || 0).toLocaleString()}
+              </span>
+            </div>
+
+            {/* Daily Streak & Accuracy */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                {t('Streak & Accuracy', 'الاستريك والدقة')}
+              </span>
+              <div className="flex items-baseline gap-2 mt-1 font-mono tabular-nums" dir="ltr">
+                <span className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+                  {user?.stats?.dailyStreak || 0}d
+                </span>
+                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  {accuracy}%
+                </span>
+              </div>
+            </div>
+
+            {/* 1v1 Record */}
+            <div className="col-span-2 lg:col-span-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                {t('1v1 Duel Record', 'سجل 1 ضد 1')}
+              </span>
+              <div className="flex items-baseline justify-between gap-2 mt-1 font-mono tabular-nums" dir="ltr">
+                <span className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+                  {dWins}W–{dLosses}L
+                </span>
+                <span className="text-xs font-semibold text-sky-600 dark:text-sky-400">
+                  {dTotal > 0 ? `${winRate}%` : '—'}
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Mode Switcher */}
       <div className="flex justify-center">

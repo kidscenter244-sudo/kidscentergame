@@ -174,12 +174,46 @@ export const StatsHistoryView: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="px-4 py-2 bg-amber-100 dark:bg-amber-950/60 border-2 border-neutral-900 dark:border-amber-400/60 rounded-2xl shadow-[0_3px_0_0_#171717] flex items-center gap-1.5 font-mono font-black text-neutral-900 dark:text-amber-200" dir="ltr">
+            <div className="px-4 py-2 bg-amber-100 dark:bg-amber-950/60 border-2 border-neutral-900 dark:border-amber-400/60 rounded-2xl shadow-[0_3px_0_0_#171717] flex items-center gap-1.5 font-mono tabular-nums font-black text-neutral-900 dark:text-amber-200" dir="ltr">
               <span className="text-lg">🪙</span>
               <span className="text-base">{user?.coins.toLocaleString()}</span>
             </div>
           </div>
         </div>
+
+        {/* XP / Level & 1v1 Record Strip */}
+        {(() => {
+          const xpTotal = totalSolved * 15 + Math.floor(totalCoins / 10);
+          const level = Math.max(1, Math.floor(xpTotal / 500) + 1);
+          const xpInLevel = xpTotal % 500;
+          const xpPct = Math.min(100, Math.round((xpInLevel / 500) * 100));
+          const dWins = user?.stats.duelWins || 0;
+          const dLosses = user?.stats.duelLosses || 0;
+          const dTotal = dWins + dLosses;
+          const winRate = dTotal > 0 ? Math.round((dWins / dTotal) * 100) : 0;
+          return (
+            <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-600 dark:text-slate-300">{t(`Level ${level} Progress`, `تقدم المستوى ${level}`)}</span>
+                  <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400" dir="ltr">{xpInLevel}/500 XP</span>
+                </div>
+                <div className="w-full h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                  <div className="h-full bg-gradient-to-r from-emerald-500 to-amber-400 rounded-full transition-all" style={{ width: `${xpPct}%` }} />
+                </div>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block">{t('1v1 Competition Record', 'سجل منافسات 1 ضد 1')}</span>
+                  <span className="font-mono tabular-nums text-lg font-bold text-slate-900 dark:text-white" dir="ltr">{dWins}W – {dLosses}L</span>
+                </div>
+                <span className="font-mono tabular-nums text-sm font-bold text-sky-600 dark:text-sky-400" dir="ltr">
+                  {dTotal > 0 ? `${winRate}% WR` : '—'}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* 5 Stats Cards */}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-6">

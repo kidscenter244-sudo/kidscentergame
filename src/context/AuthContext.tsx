@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { UserAccount, QuizSessionSummary, StudentRosterRecord, UserSquad, FormationId, SocialOutboxState } from '../types';
+import { UserAccount, QuizSessionSummary, StudentRosterRecord, UserSquad, SavedSquadPreset, FormationId, SocialOutboxState } from '../types';
 import { CHARACTERS } from '../data/characters';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -46,6 +46,7 @@ interface AuthContextType {
   recordWheelSpin: (coinsReward: number, bonusCardId?: string) => void;
   equipCharacter: (characterId: string) => void;
   updateSquad: (nextSquad: UserSquad) => void;
+  saveSavedSquads: (presets: SavedSquadPreset[]) => void;
   reloadProfile: () => Promise<void>;
   saveSession: (session: QuizSessionSummary) => void;
   exportSyncCode: () => string;
@@ -1732,6 +1733,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveUser({ ...current, squad: nextSquad });
   }, [saveUser]);
 
+  const saveSavedSquads = useCallback((presets: SavedSquadPreset[]) => {
+    const current = userRef.current;
+    if (!current || current.role !== 'student') return;
+    const cleanPresets = presets.slice(0, 8);
+    try {
+      localStorage.setItem(`kids_center_saved_squads_${current.email.toLowerCase()}`, JSON.stringify(cleanPresets));
+    } catch {}
+    saveUser({
+      ...current,
+      stats: {
+        ...current.stats,
+        savedSquads: cleanPresets
+      }
+    });
+  }, [saveUser]);
+
   const reloadProfile = useCallback(async () => {
     const current = userRef.current;
     if (!current || current.role !== 'student') return;
@@ -1965,6 +1982,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     recordWheelSpin,
     equipCharacter,
     updateSquad,
+    saveSavedSquads,
     reloadProfile,
     saveSession,
     exportSyncCode,
@@ -2005,6 +2023,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     recordWheelSpin,
     equipCharacter,
     updateSquad,
+    saveSavedSquads,
     reloadProfile,
     saveSession,
     exportSyncCode,

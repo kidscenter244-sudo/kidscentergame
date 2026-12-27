@@ -247,12 +247,12 @@ function MainAppContent() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-neutral-900 dark:text-slate-100 flex flex-col font-sans selection:bg-amber-300 selection:text-neutral-900 pb-32 sm:pb-36 relative transition-colors duration-200">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-amber-300 selection:text-slate-950 pb-28 sm:pb-32 relative transition-colors duration-200">
       <AnimatedMathBackground />
 
       <Navbar activeTab={activeTab} setActiveTab={setActiveTab} />
 
-      <main className="w-[94%] sm:w-[88%] md:w-[82%] max-w-6xl mx-auto mt-4 flex-1 relative z-10">
+      <main className="w-full max-w-6xl mx-auto px-3 sm:px-6 mt-6 flex-1 relative z-10">
         {activeQuizProblems ? (
           <Suspense fallback={<LazyFallback />}>
             <ActiveQuizPlayer

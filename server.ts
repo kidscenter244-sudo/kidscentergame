@@ -5,6 +5,7 @@ import fs from 'fs';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import { generateQuizProblems } from './src/utils/mathGenerator.ts';
+import { buildDuelMatchRecord, validateDuelSubmission } from './src/utils/duelHelpers.ts';
 import type {
   DuelExamConfig,
   DuelMatchRecord,
@@ -38,11 +39,14 @@ interface ActiveMatch {
   examConfig: DuelExamConfig;
   problems: MathProblem[];
   startedAt: number;
+  disconnectedAt?: { [clientId: string]: number };
   results: {
     [clientId: string]: {
       score: number;
       totalQuestions: number;
       timeSeconds: number;
+      timeMs?: number;
+      submittedAt: number;
     };
   };
 }
@@ -311,7 +315,9 @@ async function startServer() {
   const onlinePlayers = new Map<string, OnlinePlayerPresence>();
   const pendingInvites = new Map<string, PendingInvite>();
   const activeMatches = new Map<string, ActiveMatch>();
+  const disconnectTimers = new Map<string, NodeJS.Timeout>();
   const matchHistory: DuelMatchRecord[] = loadInitialHistory();
+  const RECONNECT_GRACE_MS = 15000;
 
   const sendToClient = (clientId: string, payload: unknown) => {
     const ws = socketsByClientId.get(clientId);
@@ -336,9 +342,20 @@ async function startServer() {
     });
   };
 
-  const finalizeMatch = (match: ActiveMatch, forfeitWinnerId?: string) => {
+  const clearDisconnectTimer = (matchId: string, clientId: string) => {
+    const key = `${matchId}:${clientId}`;
+    const existing = disconnectTimers.get(key);
+    if (existing) {
+      clearTimeout(existing);
+      disconnectTimers.delete(key);
+    }
+  };
+
+  const finalizeMatch = (match: ActiveMatch, voidReason?: 'both-zero' | 'player-left') => {
     if (!activeMatches.has(match.matchId)) return;
     activeMatches.delete(match.matchId);
+    clearDisconnectTimer(match.matchId, match.playerA.clientId);
+    clearDisconnectTimer(match.matchId, match.playerB.clientId);
 
     const resA = match.results[match.playerA.clientId] || {
       score: 0,
@@ -351,51 +368,22 @@ async function startServer() {
       timeSeconds: match.examConfig.timeLimitSeconds || 9999
     };
 
-    let winnerEmail: string | 'draw' = 'draw';
-    if (forfeitWinnerId) {
-      winnerEmail =
-        forfeitWinnerId === match.playerA.clientId
-          ? match.playerA.email
-          : match.playerB.email;
-    } else if (resA.score > resB.score) {
-      winnerEmail = match.playerA.email;
-    } else if (resB.score > resA.score) {
-      winnerEmail = match.playerB.email;
-    } else if (resA.timeSeconds < resB.timeSeconds) {
-      winnerEmail = match.playerA.email;
-    } else if (resB.timeSeconds < resA.timeSeconds) {
-      winnerEmail = match.playerB.email;
-    }
-
-    const record: DuelMatchRecord = {
-      id: match.matchId,
-      createdAt: new Date().toISOString(),
-      playerA: {
-        email: match.playerA.email,
-        nickname: match.playerA.nickname,
-        equippedCharacterId: match.playerA.equippedCharacterId,
-        score: resA.score,
-        totalQuestions: resA.totalQuestions,
-        timeSeconds: resA.timeSeconds
-      },
-      playerB: {
-        email: match.playerB.email,
-        nickname: match.playerB.nickname,
-        equippedCharacterId: match.playerB.equippedCharacterId,
-        score: resB.score,
-        totalQuestions: resB.totalQuestions,
-        timeSeconds: resB.timeSeconds
-      },
-      winnerEmail,
+    const record = buildDuelMatchRecord({
+      matchId: match.matchId,
+      playerA: match.playerA,
+      playerB: match.playerB,
       wagerType: match.wagerType,
-      wagerCoins: match.wagerType === 'coins' ? match.wagerCoins : undefined,
-      playerACardId: match.wagerType === 'character' ? match.playerACardId : undefined,
-      playerBCardId: match.wagerType === 'character' ? match.playerBCardId : undefined,
-      questionTypeLabelEn: match.examConfig.labelEn,
-      questionTypeLabelAr: match.examConfig.labelAr,
-      questionCount: match.problems.length
-    };
+      wagerCoins: match.wagerCoins,
+      playerACardId: match.playerACardId,
+      playerBCardId: match.playerBCardId,
+      examConfig: match.examConfig,
+      problemsLength: match.problems.length,
+      resA,
+      resB,
+      voidReason
+    });
 
+    // Always save competition outcome (including void cancellations & reasons) for full auditability
     matchHistory.unshift(record);
     if (matchHistory.length > 100) matchHistory.length = 100;
     saveHistoryToDisk(matchHistory);
@@ -424,6 +412,22 @@ async function startServer() {
           socketsByClientId.set(player.clientId, ws);
           clientIdBySocket.set(ws, player.clientId);
           onlinePlayers.set(player.clientId, player);
+
+          // Check if this player is reconnecting to an active match within the grace window
+          for (const match of activeMatches.values()) {
+            const isA = match.playerA.clientId === player.clientId;
+            const isB = match.playerB.clientId === player.clientId;
+            if (isA || isB) {
+              clearDisconnectTimer(match.matchId, player.clientId);
+              if (match.disconnectedAt) delete match.disconnectedAt[player.clientId];
+              player.status = 'in-duel';
+              const otherId = isA ? match.playerB.clientId : match.playerA.clientId;
+              sendToClient(otherId, {
+                type: 'duel:opponent-reconnected',
+                matchId: match.matchId
+              });
+            }
+          }
 
           ws.send(JSON.stringify({ type: 'presence:list', players: Array.from(onlinePlayers.values()) }));
           ws.send(JSON.stringify({ type: 'duel:history', matches: matchHistory }));
@@ -638,10 +642,26 @@ async function startServer() {
         if (msg.type === 'duel:finish') {
           const match = activeMatches.get(msg.matchId);
           if (!match) return;
+          const nowMs = Date.now();
+          const validated = validateDuelSubmission({
+            senderId,
+            playerAId: match.playerA.clientId,
+            playerBId: match.playerB.clientId,
+            alreadySubmitted: Boolean(match.results[senderId]),
+            maxQuestions: match.problems.length,
+            rawScore: msg.score,
+            rawTimeMs: msg.timeMs,
+            startedAtMs: match.startedAt,
+            nowMs
+          });
+          if (!validated.accepted) return;
+
           match.results[senderId] = {
-            score: Number(msg.score || 0),
-            totalQuestions: Number(msg.totalQuestions || match.problems.length),
-            timeSeconds: Math.max(1, Number(msg.timeSeconds || 1))
+            score: validated.score,
+            totalQuestions: validated.totalQuestions,
+            timeSeconds: validated.timeSeconds,
+            timeMs: validated.timeMs,
+            submittedAt: nowMs
           };
           const otherId =
             senderId === match.playerA.clientId ? match.playerB.clientId : match.playerA.clientId;
@@ -654,6 +674,15 @@ async function startServer() {
 
           if (match.results[match.playerA.clientId] && match.results[match.playerB.clientId]) {
             finalizeMatch(match);
+          }
+          return;
+        }
+
+        if (msg.type === 'duel:abort') {
+          const match = activeMatches.get(msg.matchId);
+          if (!match) return;
+          if (senderId === match.playerA.clientId || senderId === match.playerB.clientId) {
+            finalizeMatch(match, 'player-left');
           }
           return;
         }
@@ -680,10 +709,29 @@ async function startServer() {
         }
       }
 
+      // Temporary network drop: grant a reconnection grace window before voiding
       for (const match of activeMatches.values()) {
         if (match.playerA.clientId === clientId || match.playerB.clientId === clientId) {
           const otherId = match.playerA.clientId === clientId ? match.playerB.clientId : match.playerA.clientId;
-          finalizeMatch(match, otherId);
+          if (!match.disconnectedAt) match.disconnectedAt = {};
+          match.disconnectedAt[clientId] = Date.now();
+          sendToClient(otherId, {
+            type: 'duel:opponent-reconnecting',
+            matchId: match.matchId,
+            graceSeconds: Math.round(RECONNECT_GRACE_MS / 1000)
+          });
+          const key = `${match.matchId}:${clientId}`;
+          clearDisconnectTimer(match.matchId, clientId);
+          disconnectTimers.set(
+            key,
+            setTimeout(() => {
+              disconnectTimers.delete(key);
+              const live = activeMatches.get(match.matchId);
+              if (live && !socketsByClientId.has(clientId)) {
+                finalizeMatch(live, 'player-left');
+              }
+            }, RECONNECT_GRACE_MS)
+          );
         }
       }
 

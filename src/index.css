@@ -2,8 +2,21 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  :root {
+    --surface-canvas: #f8fafc;
+    --surface-card: #ffffff;
+    --surface-border: rgba(15, 23, 42, 0.08);
+  }
+
+  .dark {
+    --surface-canvas: #090d16;
+    --surface-card: #0f1623;
+    --surface-border: rgba(148, 163, 184, 0.14);
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--surface-canvas);
   }
 
   h1, h2, h3, .font-display {
@@ -12,6 +25,10 @@
 
   .font-mono {
     font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
 
@@ -25,10 +42,10 @@
   }
 }
 
-/* Custom subtle scrollbar */
+/* Crisp thin scrollbar */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -38,10 +55,19 @@
   border-radius: 9999px;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: #273247;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #64748b;
+}
+
+/* Hide horizontal scrollbar on compact nav dock */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @keyframes floatSlow {
@@ -49,7 +75,7 @@
     transform: translate3d(0, 0, 0) rotate(0deg);
   }
   50% {
-    transform: translate3d(0, -18px, 0) rotate(6deg);
+    transform: translate3d(0, -14px, 0) rotate(4deg);
   }
 }
 
@@ -58,16 +84,7 @@
     transform: translate3d(0, 0, 0) rotate(0deg);
   }
   50% {
-    transform: translate3d(0, -24px, 0) rotate(-8deg);
-  }
-}
-
-@keyframes stadiumSweep {
-  0%, 100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 0.7;
+    transform: translate3d(0, -18px, 0) rotate(-6deg);
   }
 }
 
@@ -81,9 +98,8 @@
   will-change: transform;
 }
 
-/* Dark stadium surface helpers without brittle !important overrides */
 .stadium-card {
-  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {

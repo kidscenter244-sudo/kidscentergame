@@ -158,6 +158,7 @@ export interface UserStats {
   lastWheelSpinAt?: string;
   characterCounts?: Record<string, number>;
   socialOutbox?: SocialOutboxState;
+  savedSquads?: SavedSquadPreset[];
 }
 
 export type FormationId = '4-3-3' | '4-4-2' | '3-5-2' | '4-2-3-1';
@@ -166,6 +167,13 @@ export interface UserSquad {
   formation: FormationId;
   slots: (string | null)[];
   managerId: string | null;
+}
+
+export interface SavedSquadPreset {
+  id: string;
+  name: string;
+  squad: UserSquad;
+  updatedAt: string;
 }
 
 export interface UserAccount {
@@ -338,6 +346,7 @@ export interface DuelMatchPlayerSummary {
   score: number;
   totalQuestions: number;
   timeSeconds: number;
+  timeMs?: number;
 }
 
 export interface DuelMatchRecord {
@@ -345,7 +354,9 @@ export interface DuelMatchRecord {
   createdAt: string;
   playerA: DuelMatchPlayerSummary;
   playerB: DuelMatchPlayerSummary;
-  winnerEmail: string | 'draw';
+  winnerEmail: string | 'draw' | 'void';
+  voidReason?: 'both-zero' | 'player-left';
+  wonBySpeed?: boolean;
   wagerType: DuelWagerType;
   wagerCoins?: number;
   playerACardId?: string;
