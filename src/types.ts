@@ -337,6 +337,7 @@ export interface OnlinePlayerPresence {
   characterCounts: Record<string, number>;
   accuracy: number;
   status: 'idle' | 'in-duel';
+  invitesBlocked?: boolean;
 }
 
 export interface DuelMatchPlayerSummary {

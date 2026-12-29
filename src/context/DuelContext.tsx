@@ -57,6 +57,8 @@ interface DuelContextType {
   lastResult: DuelMatchRecord | null;
   duelHistory: DuelMatchRecord[];
   duelError: string | null;
+  invitesBlocked: boolean;
+  toggleInvitesBlocked: () => void;
   clearDuelError: () => void;
   clearLastResult: () => void;
   sendInvite: (params: {
@@ -79,7 +81,16 @@ interface DuelContextType {
 }
 
 const LOCAL_DUEL_HISTORY_KEY = 'kids_center_duel_history';
+const LOCAL_INVITES_BLOCKED_KEY = 'kids_center_duel_invites_blocked';
 const REALTIME_LOBBY_CHANNEL = 'kids-center-duel-lobby-v1';
+
+const readInvitesBlocked = (): boolean => {
+  try {
+    return localStorage.getItem(LOCAL_INVITES_BLOCKED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
 
 const isVercelStaticHost = (): boolean =>
   typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
@@ -172,6 +183,7 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [lastResult, setLastResult] = useState<DuelMatchRecord | null>(null);
   const [duelHistory, setDuelHistory] = useState<DuelMatchRecord[]>(() => readLocalHistory());
   const [duelError, setDuelError] = useState<string | null>(null);
+  const [invitesBlocked, setInvitesBlocked] = useState<boolean>(() => readInvitesBlocked());
 
   const wsRef = useRef<WebSocket | null>(null);
   const realtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
@@ -185,6 +197,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
   onlinePlayersRef.current = onlinePlayers;
   const userRef = useRef(user);
   userRef.current = user;
+  const invitesBlockedRef = useRef(invitesBlocked);
+  invitesBlockedRef.current = invitesBlocked;
   const escrowedMatchesRef = useRef<Set<string>>(new Set());
   const settledMatchesRef = useRef<Set<string>>(new Set());
   const matchSubmissionsRef = useRef<
@@ -207,7 +221,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
         unlockedCharacters: u.unlockedCharacters || [],
         characterCounts: u.characterCounts || {},
         accuracy: totalSolved > 0 ? Math.round((totalCorrect / totalSolved) * 100) : 100,
-        status: overrideStatus || (activeMatchRef.current ? 'in-duel' : 'idle')
+        status: overrideStatus || (activeMatchRef.current ? 'in-duel' : 'idle'),
+        invitesBlocked: invitesBlockedRef.current
       };
     },
     [myClientId]
@@ -522,14 +537,15 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const invite: PendingDuelInvite = payload.invite;
           if (invite.target?.clientId !== myClientId) return;
 
-          if (activeMatchRef.current || incomingInviteRef.current) {
+          if (activeMatchRef.current || incomingInviteRef.current || invitesBlockedRef.current) {
             void channel.send({
               type: 'broadcast',
               event: 'duel:declined',
               payload: {
                 inviteId: invite.inviteId,
                 toClientId: invite.challenger.clientId,
-                byNickname: userRef.current?.nickname || 'Player'
+                byNickname: userRef.current?.nickname || 'Player',
+                blocked: invitesBlockedRef.current
               }
             });
             return;
@@ -557,14 +573,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (match.playerA.clientId !== myClientId && match.playerB.clientId !== myClientId) return;
           startMatchLocally(match);
         })
-        .on('broadcast', { event: 'duel:progress' }, ({ payload }) => {
-          if (!alive || !payload) return;
-          if (payload.matchId !== activeMatchRef.current?.matchId || payload.fromClientId === myClientId) return;
-          setOpponentProgress((prev) => ({
-            ...prev,
-            answeredCount: Number(payload.answeredCount || 0),
-            correctCount: Number(payload.correctCount || 0)
-          }));
+        .on('broadcast', { event: 'duel:progress' }, () => {
+          // Blind duel privacy: do not display or store opponent's live answered/correct counts.
         })
         .on('broadcast', { event: 'duel:finish' }, ({ payload }) => {
           if (!alive || !payload) return;
@@ -581,13 +591,11 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
             timeMs: typeof payload.timeMs === 'number' && payload.timeMs > 0 ? Math.round(payload.timeMs) : undefined
           };
 
-          setOpponentProgress((prev) => ({
-            answeredCount: prev?.answeredCount || 0,
-            correctCount: Number(payload.score || 0),
-            finished: true,
-            score: Number(payload.score || 0),
-            timeSeconds: Number(payload.timeSeconds || 0)
-          }));
+          setOpponentProgress({
+            answeredCount: 0,
+            correctCount: 0,
+            finished: true
+          });
 
           const subs = matchSubmissionsRef.current[currentMatch.matchId];
           if (subs[currentMatch.playerA.clientId] && subs[currentMatch.playerB.clientId]) {
@@ -671,7 +679,11 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
           } else if (msg.type === 'duel:invite-sent' && msg.invite) {
             setOutgoingInvite(msg.invite);
           } else if (msg.type === 'duel:incoming' && msg.invite) {
-            setIncomingInvite(msg.invite);
+            if (invitesBlockedRef.current) {
+              sendWs({ type: 'duel:decline', inviteId: msg.invite.inviteId });
+            } else {
+              setIncomingInvite(msg.invite);
+            }
           } else if (msg.type === 'duel:cancelled') {
             setIncomingInvite((prev) => (prev?.inviteId === msg.inviteId ? null : prev));
             setOutgoingInvite((prev) => (prev?.inviteId === msg.inviteId ? null : prev));
@@ -683,19 +695,13 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
           } else if (msg.type === 'duel:start' && msg.match) {
             startMatchLocally(msg.match);
           } else if (msg.type === 'duel:opponent-progress') {
-            setOpponentProgress((prev) => ({
-              ...prev,
-              answeredCount: Number(msg.answeredCount || 0),
-              correctCount: Number(msg.correctCount || 0)
-            }));
+            // Blind duel privacy: never expose opponent's live counts.
           } else if (msg.type === 'duel:opponent-finished') {
-            setOpponentProgress((prev) => ({
-              answeredCount: prev?.answeredCount || 0,
-              correctCount: Number(msg.score || 0),
-              finished: true,
-              score: Number(msg.score || 0),
-              timeSeconds: Number(msg.timeSeconds || 0)
-            }));
+            setOpponentProgress({
+              answeredCount: 0,
+              correctCount: 0,
+              finished: true
+            });
           } else if (msg.type === 'duel:opponent-reconnecting') {
             setOpponentReconnecting(true);
             setReconnectGraceSec(Number(msg.graceSeconds) || 15);
@@ -782,6 +788,7 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
     user?.characterCounts,
     user?.nickname,
     activeMatch?.matchId,
+    invitesBlocked,
     buildPresencePayload,
     sendWs
   ]);
@@ -810,6 +817,10 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         if (challenger.status === 'in-duel' || target.status === 'in-duel') {
           setDuelError('One of the players is already in a match.');
+          return;
+        }
+        if (target.invitesBlocked) {
+          setDuelError(`${target.nickname} has disabled 1v1 challenge invites.`);
           return;
         }
 
@@ -971,18 +982,10 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const sendProgress = useCallback(
-    (matchId: string, answeredCount: number, correctCount: number) => {
-      if (shouldUseSupabaseRealtime() && realtimeChannelRef.current) {
-        void realtimeChannelRef.current.send({
-          type: 'broadcast',
-          event: 'duel:progress',
-          payload: { matchId, fromClientId: myClientId, answeredCount, correctCount }
-        });
-        return;
-      }
-      sendWs({ type: 'duel:progress', matchId, answeredCount, correctCount });
+    (_matchId: string, _answeredCount: number, _correctCount: number) => {
+      // Intentionally no-op: opponents must not see how many questions are answered or correct mid-duel.
     },
-    [myClientId, sendWs]
+    []
   );
 
   const submitMatchResult = useCallback(
@@ -1057,6 +1060,16 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [myClientId, sendWs]);
 
+  const toggleInvitesBlocked = useCallback(() => {
+    setInvitesBlocked((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(LOCAL_INVITES_BLOCKED_KEY, String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
   const clearDuelError = useCallback(() => setDuelError(null), []);
   const clearLastResult = useCallback(() => setLastResult(null), []);
 
@@ -1074,6 +1087,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       lastResult,
       duelHistory,
       duelError,
+      invitesBlocked,
+      toggleInvitesBlocked,
       clearDuelError,
       clearLastResult,
       sendInvite,
@@ -1097,6 +1112,8 @@ export const DuelProvider: React.FC<{ children: React.ReactNode }> = ({ children
       lastResult,
       duelHistory,
       duelError,
+      invitesBlocked,
+      toggleInvitesBlocked,
       clearDuelError,
       clearLastResult,
       sendInvite,

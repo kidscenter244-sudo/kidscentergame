@@ -5,7 +5,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { CHARACTERS, getPlayerPhotoUrl } from '../data/characters';
 import { DuelExamConfig, DuelWagerType, OnlinePlayerPresence } from '../types';
 import { sounds } from '../utils/audio';
-import { Swords, Users, Trophy, Coins, Dices, Handshake, Zap, X, Clock, Shield, Hash, Layers, User } from 'lucide-react';
+import { Swords, Users, Trophy, Coins, Dices, Handshake, Zap, X, Clock, Shield, Hash, Layers, User, Bell, BellOff } from 'lucide-react';
 
 interface DuelArenaProps {
   onViewProfile?: (email: string, nickname?: string) => void;
@@ -17,7 +17,7 @@ const DUEL_COIN_PRESETS = [200, 500, 750, 1000, 1500];
 
 export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
   const { user } = useAuth();
-  const { connected, myClientId, onlinePlayers, duelHistory, sendInvite } = useDuel();
+  const { connected, myClientId, onlinePlayers, duelHistory, sendInvite, invitesBlocked, toggleInvitesBlocked } = useDuel();
   const { t, lang } = useLanguage();
 
   const [subTab, setSubTab] = useState<'online' | 'history'>('online');
@@ -31,7 +31,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
   );
   const [selectionMode, setSelectionMode] = useState<'dual-pick' | 'mystery-wheel' | 'challenger-pick'>('dual-pick');
   const [examType, setExamType] = useState<'add-sub' | 'multiplication' | 'division' | 'mixed'>('multiplication');
-  const [questionCountStr, setQuestionCountStr] = useState<string>('10');
+  const [questionCountStr, setQuestionCountStr] = useState<string>('20');
   const [timeMinutesStr, setTimeMinutesStr] = useState<string>('2');
 
   // Arena-style exact digits & numbers controls
@@ -111,7 +111,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
     return Array.from(map.values()).sort((a, b) => b.wins - a.wins || a.losses - b.losses);
   }, [duelHistory]);
 
-  const parsedQuestionCount = Math.max(1, Math.min(500, Math.floor(Number(questionCountStr) || 10)));
+  const parsedQuestionCount = Math.max(20, Math.min(500, Math.floor(Number(questionCountStr) || 20)));
   const parsedTimeMinutes = Math.max(0, Math.min(180, Number(timeMinutesStr === '' ? 0 : timeMinutesStr) || 0));
   const parsedTimeSeconds = Math.round(parsedTimeMinutes * 60);
 
@@ -124,25 +124,25 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
     if (selectionMode === 'mystery-wheel') {
       return {
         type: 'mixed',
-        questionCount: 10,
-        timeLimitSeconds: 120,
+        questionCount: 20,
+        timeLimitSeconds: 150,
         settings: {
           includeAddSub: true,
-          addSubCount: 4,
+          addSubCount: 8,
           addSubNumbers: 3,
           addSubDigits: 2,
           includeMultiplication: true,
-          multCount: 4,
+          multCount: 8,
           multDigits1: 2,
           multDigits2: 1,
           includeDivision: true,
-          divCount: 2,
+          divCount: 4,
           divDividendDigits: 3,
           divDivisorDigits: 1,
-          timeLimitSeconds: 120
+          timeLimitSeconds: 150
         },
-        labelEn: 'Mystery Wheel Spin (Random Fair Mix)',
-        labelAr: 'عجلة الحظ (تحدي عشوائي عادل)',
+        labelEn: 'Mystery Wheel Spin (Random Fair Mix • 20 Qs)',
+        labelAr: 'عجلة الحظ (تحدي عشوائي عادل • 20 سؤال)',
         selectionMode: 'mystery-wheel'
       };
     }
@@ -309,9 +309,9 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
               )}
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-amber-200/90">
-              <span>{t('0–0 cancels & refunds', '0–0 يلغي ويرجع الرهان')}</span>
+              <span>{t('Min 20 questions', 'أقل عدد 20 سؤال')}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>{t('Leaving mid-match cancels & refunds', 'الخروج في المنتصف يلغي ويرجع الرهان')}</span>
+              <span>{t('Results revealed at the end', 'النتيجة تظهر في الآخر')}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
               <span>{t('Tie goes to fastest finisher', 'التعادل يُحسم للأسرع')}</span>
             </div>
@@ -379,9 +379,31 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                 )}
               </p>
             </div>
-            <span className="text-xs font-black bg-emerald-100 text-emerald-900 border border-emerald-400 px-3 py-1 rounded-xl self-start sm:self-auto">
-              {t('You are visible as:', 'أنت ظاهر باسم:')} {user?.nickname}
-            </span>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playKeyClick();
+                  toggleInvitesBlocked();
+                }}
+                aria-pressed={invitesBlocked}
+                className={`px-3 py-1.5 rounded-xl border-2 font-black text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_3px_0_0_#171717] active:translate-y-0.5 whitespace-nowrap ${
+                  invitesBlocked
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white border-neutral-900'
+                    : 'bg-white hover:bg-neutral-100 text-neutral-900 border-neutral-900'
+                }`}
+              >
+                {invitesBlocked ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5 text-emerald-600" />}
+                <span>
+                  {invitesBlocked
+                    ? t('Invites Blocked (Click to Allow)', 'طلبات التحدي مغلقة (اضغط للفتح)')
+                    : t('Block Duel Invites', 'قفل طلبات التحدي')}
+                </span>
+              </button>
+              <span className="text-xs font-black bg-emerald-100 text-emerald-900 border border-emerald-400 px-3 py-1 rounded-xl">
+                {t('You are visible as:', 'أنت ظاهر باسم:')} {user?.nickname}
+              </span>
+            </div>
           </div>
 
           {otherOnlinePlayers.length === 0 ? (
@@ -404,6 +426,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
               {otherOnlinePlayers.map((player) => {
                 const avatar = CHARACTERS.find((c) => c.id === player.equippedCharacterId);
                 const isBusy = player.status === 'in-duel';
+                const isBlocked = Boolean(player.invitesBlocked);
+                const cannotChallenge = isBusy || isBlocked;
                 return (
                   <div
                     key={player.clientId}
@@ -422,10 +446,18 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                           <h3 className="font-black text-base text-neutral-900 truncate">{player.nickname}</h3>
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-black shrink-0 ${
-                              isBusy ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
+                              isBusy
+                                ? 'bg-rose-100 text-rose-800'
+                                : isBlocked
+                                ? 'bg-neutral-200 text-neutral-700'
+                                : 'bg-emerald-100 text-emerald-800'
                             }`}
                           >
-                            {isBusy ? t('In Match', 'في مباراة') : t('Online', 'متاح')}
+                            {isBusy
+                              ? t('In Match', 'في مباراة')
+                              : isBlocked
+                              ? t('Invites Off', 'مغلق الطلبات')
+                              : t('Online', 'متاح')}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-neutral-600 mt-1" dir="ltr">
@@ -454,19 +486,19 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                         </button>
                       )}
                       <button
-                        disabled={isBusy}
+                        disabled={cannotChallenge}
                         onClick={() => {
                           sounds.playKeyClick();
                           setSelectedCardId(user?.equippedCharacterId || ownedCards[0]?.id || '');
                           setSelectedTarget(player);
                         }}
-                        className={`px-4 py-2.5 rounded-xl border-2 border-neutral-900 font-black text-xs uppercase shrink-0 cursor-pointer transition-all ${
-                          isBusy
+                        className={`px-4 py-2.5 rounded-xl border-2 font-black text-xs uppercase shrink-0 transition-all ${
+                          cannotChallenge
                             ? 'bg-neutral-200 text-neutral-400 border-neutral-400 cursor-not-allowed'
-                            : 'bg-rose-500 hover:bg-rose-600 text-white shadow-[0_3px_0_0_#171717] active:translate-y-0.5'
+                            : 'bg-rose-500 hover:bg-rose-600 text-white border-neutral-900 shadow-[0_3px_0_0_#171717] active:translate-y-0.5 cursor-pointer'
                         }`}
                       >
-                        ⚔️ {t('Challenge', 'تحدي')}
+                        {isBlocked ? t('Invites Off', 'مغلق') : `⚔️ ${t('Challenge', 'تحدي')}`}
                       </button>
                     </div>
                   </div>
@@ -1166,23 +1198,23 @@ export const DuelArena: React.FC<DuelArenaProps> = ({ onViewProfile }) => {
                         </p>
                       )}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {/* Open Question Count */}
+                        {/* Open Question Count (min 20) */}
                         <div className="space-y-1.5">
                           <label className="text-[11px] font-black text-neutral-800 block">
-                            {t('Questions Count (Pick any number):', 'عدد المسائل (اختار براحتك):')}
+                            {t('Questions Count (min 20):', 'عدد المسائل (الحد الأدنى 20):')}
                           </label>
                           <input
                             type="number"
-                            min={1}
+                            min={20}
                             max={500}
                             value={questionCountStr}
                             onChange={(e) => setQuestionCountStr(e.target.value)}
                             onBlur={() => setQuestionCountStr(String(parsedQuestionCount))}
                             className="w-full px-3 py-2 bg-neutral-50 border-2 border-neutral-900 rounded-xl font-mono font-black text-sm text-neutral-950 placeholder:text-neutral-500"
-                            placeholder="10"
+                            placeholder="20"
                           />
                           <div className="flex flex-wrap gap-1">
-                            {[5, 10, 20, 30, 50].map((q) => (
+                            {[20, 30, 50, 75, 100].map((q) => (
                               <button
                                 key={q}
                                 type="button"

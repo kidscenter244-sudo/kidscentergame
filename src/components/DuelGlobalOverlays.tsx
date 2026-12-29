@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { CHARACTERS, getPlayerPhotoUrl } from '../data/characters';
 import { sounds } from '../utils/audio';
-import { Swords, Clock, Check, X, CornerDownLeft, Trophy, Coins, Loader2, ShieldAlert, Ban, Zap, LogOut } from 'lucide-react';
+import { Swords, Clock, CornerDownLeft, Trophy, Coins, Loader2, ShieldAlert, Ban, Zap, Lock } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 const normalizeNumericInput = (raw: string): string => {
@@ -24,7 +24,7 @@ const normalizeNumericInput = (raw: string): string => {
 };
 
 const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
-  const { myClientId, opponentProgress, opponentReconnecting, reconnectGraceSec, sendProgress, submitMatchResult, abortMatch } = useDuel();
+  const { myClientId, opponentProgress, opponentReconnecting, reconnectGraceSec, submitMatchResult } = useDuel();
   const { t } = useLanguage();
 
   const meIsA = match.playerA.clientId === myClientId;
@@ -38,12 +38,11 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
   const hasTimer = (match.examConfig.timeLimitSeconds || 0) > 0;
   const [currentIndex, setCurrentIndex] = useState(0);
   const [inputVal, setInputVal] = useState('');
-  const [correctCount, setCorrectCount] = useState(0);
-  const [feedback, setFeedback] = useState<{ isCorrect: boolean } | null>(null);
+  const [answeredCount, setAnsweredCount] = useState(0);
+  const [isAdvancing, setIsAdvancing] = useState(false);
   const [timeLeft, setTimeLeft] = useState(hasTimer ? match.examConfig.timeLimitSeconds : 0);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [waitingForOpponent, setWaitingForOpponent] = useState(false);
-  const [confirmLeave, setConfirmLeave] = useState(false);
 
   const startTimeRef = useRef(Date.now());
   const submittedRef = useRef(false);
@@ -85,7 +84,7 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
   useEffect(() => {
     setInputVal('');
     inputValRef.current = '';
-    setFeedback(null);
+    setIsAdvancing(false);
     isSubmittingRef.current = false;
     const tmr = window.setTimeout(() => inputRef.current?.focus(), 60);
     return () => window.clearTimeout(tmr);
@@ -93,32 +92,28 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
 
   const handleSubmit = () => {
     const raw = inputValRef.current.trim();
-    if (!raw || feedback !== null || isSubmittingRef.current || waitingForOpponent || !currentProblem) return;
+    if (!raw || isAdvancing || isSubmittingRef.current || waitingForOpponent || !currentProblem) return;
     isSubmittingRef.current = true;
+    setIsAdvancing(true);
 
     const parsed = parseFloat(raw);
     const isCorrect = !isNaN(parsed) && Math.abs(parsed - currentProblem.correctAnswer) < 1e-6;
     const nextCorrect = isCorrect ? correctRef.current + 1 : correctRef.current;
     correctRef.current = nextCorrect;
-    setCorrectCount(nextCorrect);
+    setAnsweredCount(currentIndex + 1);
 
-    if (isCorrect) {
-      sounds.playCorrect();
-    } else {
-      sounds.playWrong();
-    }
-
-    setFeedback({ isCorrect });
-    sendProgress(match.matchId, currentIndex + 1, nextCorrect);
+    // Neutral click sound so the solver cannot tell whether the answer was right or wrong until the end
+    sounds.playKeyClick();
 
     window.setTimeout(() => {
       isSubmittingRef.current = false;
       if (currentIndex + 1 < match.problems.length) {
         setCurrentIndex((prev) => prev + 1);
       } else {
+        setIsAdvancing(false);
         finishMyRun(nextCorrect);
       }
-    }, 500);
+    }, 200);
   };
 
   return (
@@ -148,49 +143,15 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
                   ? `${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, '0')}`
                   : `${Math.floor(elapsedSec / 60)}:${String(elapsedSec % 60).padStart(2, '0')}`}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playKeyClick();
-                  setConfirmLeave((prev) => !prev);
-                }}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/70 text-rose-300 border border-slate-700 hover:border-rose-500/60 flex items-center gap-1 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+              <span
+                className="px-2 py-1 rounded-lg bg-slate-800/80 text-slate-300 border border-slate-700 flex items-center gap-1 text-[11px] font-semibold whitespace-nowrap"
+                title={t('Exit is locked during live 1v1 exams', 'ممنوع الخروج أثناء امتحان 1 ضد 1')}
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>{t('Leave', 'خروج')}</span>
-              </button>
+                <Lock className="w-3 h-3 text-amber-400" />
+                <span>{t('Exam Locked', 'الامتحان مغلق')}</span>
+              </span>
             </div>
           </div>
-
-          {confirmLeave && (
-            <div className="mb-3 p-3 rounded-xl bg-rose-950/70 border border-rose-500/50 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="text-rose-100 font-medium">
-                {t(
-                  'Leave mid-match? The duel will be cancelled and both players get refunded.',
-                  'هل تريد الخروج الآن؟ سيتم إلغاء التحدي وإرجاع الرهان للاعبين بدون فوز أو خسارة.'
-                )}
-              </span>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setConfirmLeave(false)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
-                >
-                  {t('Stay', 'الاستمرار')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    sounds.playWrong();
-                    abortMatch(match.matchId);
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer"
-                >
-                  {t('Cancel Match', 'إلغاء التحدي')}
-                </button>
-              </div>
-            </div>
-          )}
 
           {opponentReconnecting && (
             <div className="mb-3 p-2.5 rounded-xl bg-amber-950/70 border border-amber-400/60 flex items-center gap-2 text-xs text-amber-200 font-medium">
@@ -205,7 +166,7 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {/* Me */}
+            {/* Me (answered progress only — score stays hidden until the end) */}
             <div className="bg-neutral-800 border border-emerald-500/60 rounded-2xl p-3 flex items-center gap-3">
               <div className="w-11 h-11 rounded-xl overflow-hidden border-2 border-emerald-400 bg-neutral-900 shrink-0 flex items-center justify-center">
                 {myAvatar ? (
@@ -217,18 +178,20 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between text-xs font-black">
                   <span className="truncate text-emerald-300">{me.nickname} ({t('You', 'أنت')})</span>
-                  <span className="font-mono text-white" dir="ltr">{correctCount}/{match.problems.length}</span>
+                  <span className="font-mono text-white" dir="ltr">
+                    {answeredCount}/{match.problems.length}
+                  </span>
                 </div>
                 <div className="w-full h-2 bg-neutral-900 rounded-full overflow-hidden mt-1.5">
                   <div
                     className="h-full bg-emerald-400 transition-all duration-300"
-                    style={{ width: `${(correctCount / Math.max(1, match.problems.length)) * 100}%` }}
+                    style={{ width: `${(answeredCount / Math.max(1, match.problems.length)) * 100}%` }}
                   />
                 </div>
               </div>
             </div>
 
-            {/* Opponent */}
+            {/* Opponent (blind status only — never reveals question count or score) */}
             <div className="bg-neutral-800 border border-rose-500/60 rounded-2xl p-3 flex items-center gap-3">
               <div className="w-11 h-11 rounded-xl overflow-hidden border-2 border-rose-400 bg-neutral-900 shrink-0 flex items-center justify-center">
                 {oppAvatar ? (
@@ -240,19 +203,15 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between text-xs font-black">
                   <span className="truncate text-rose-300">{opponent.nickname}</span>
-                  <span className="font-mono text-white" dir="ltr">
-                    {opponentProgress?.correctCount ?? 0}/{match.problems.length}
-                    {opponentProgress?.finished ? ' ✓' : ''}
+                  <span className={`text-[11px] font-bold ${opponentProgress?.finished ? 'text-emerald-300' : 'text-amber-300'}`}>
+                    {opponentProgress?.finished
+                      ? t('Finished ✓', 'أنهى الامتحان ✓')
+                      : t('Solving...', 'يحل الآن...')}
                   </span>
                 </div>
-                <div className="w-full h-2 bg-neutral-900 rounded-full overflow-hidden mt-1.5">
-                  <div
-                    className="h-full bg-rose-400 transition-all duration-300"
-                    style={{
-                      width: `${((opponentProgress?.correctCount ?? 0) / Math.max(1, match.problems.length)) * 100}%`
-                    }}
-                  />
-                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  {t('Progress & score hidden until end', 'التقدم والنتيجة مخفية حتى النهاية')}
+                </p>
               </div>
             </div>
           </div>
@@ -267,8 +226,8 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
             </h3>
             <p className="text-sm font-bold text-neutral-600">
               {t(
-                `Your score: ${correctCount} / ${match.problems.length}. Opponent is at ${opponentProgress?.answeredCount ?? 0} / ${match.problems.length} answered.`,
-                `نتيجتك: ${correctCount} / ${match.problems.length}. المنافس حل ${opponentProgress?.answeredCount ?? 0} / ${match.problems.length}.`
+                'All answers submitted. Both players’ scores and answers will be revealed together once the match ends.',
+                'تم إرسال جميع إجاباتك. ستظهر النتيجة النهائية للطرفين معاً فور انتهاء المنافس.'
               )}
             </p>
           </div>
@@ -282,16 +241,9 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
                 {t('Q', 'س')} {currentIndex + 1} / {match.problems.length}
               </div>
 
-              {feedback && (
-                <div
-                  className={`absolute top-3 right-3 px-3 py-1 rounded-xl border-2 border-neutral-900 font-black text-xs flex items-center gap-1 ${
-                    feedback.isCorrect ? 'bg-emerald-300 text-emerald-950' : 'bg-rose-300 text-rose-950'
-                  }`}
-                >
-                  {feedback.isCorrect ? <Check className="w-4 h-4 stroke-[3]" /> : <X className="w-4 h-4 stroke-[3]" />}
-                  <span>{feedback.isCorrect ? t('CORRECT!', 'صحيح!') : `${t('Answer:', 'الإجابة:')} ${currentProblem.correctAnswer}`}</span>
-                </div>
-              )}
+              <div className="absolute top-3 right-4 text-[11px] font-bold text-neutral-500">
+                {t('Results shown at end', 'النتيجة تظهر في الآخر')}
+              </div>
 
               {currentProblem.type === 'add-sub' && currentProblem.terms ? (
                 <div className="flex flex-col items-end my-2" dir="ltr">
@@ -319,12 +271,12 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
                       value={inputVal}
                       onChange={(e) => setInputVal(normalizeNumericInput(e.target.value))}
                       placeholder={t('Type answer & Enter', 'اكتب الإجابة واضغط Enter')}
-                      disabled={feedback !== null}
+                      disabled={isAdvancing}
                       className="w-full h-14 bg-neutral-50 border-3 border-neutral-900 rounded-2xl text-right px-4 font-mono text-3xl font-black text-neutral-950 placeholder:text-neutral-500 focus:outline-none focus:ring-4 focus:ring-amber-400"
                     />
                     <button
                       type="submit"
-                      disabled={!inputVal.trim() || feedback !== null}
+                      disabled={!inputVal.trim() || isAdvancing}
                       className="w-full py-3 bg-emerald-400 hover:bg-emerald-500 disabled:bg-neutral-200 disabled:text-neutral-400 border-2 border-neutral-900 rounded-2xl font-black text-xs uppercase flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <span>{t('Submit Answer', 'إرسال الإجابة')}</span>
@@ -355,12 +307,12 @@ const ActiveDuelRunner: React.FC<{ match: ActiveDuelMatch }> = ({ match }) => {
                       value={inputVal}
                       onChange={(e) => setInputVal(normalizeNumericInput(e.target.value))}
                       placeholder={t('Type answer & Enter', 'اكتب الإجابة واضغط Enter')}
-                      disabled={feedback !== null}
+                      disabled={isAdvancing}
                       className="w-full h-14 bg-neutral-50 border-3 border-neutral-900 rounded-2xl text-center px-4 font-mono text-3xl font-black text-neutral-950 placeholder:text-neutral-500 focus:outline-none focus:ring-4 focus:ring-amber-400"
                     />
                     <button
                       type="submit"
-                      disabled={!inputVal.trim() || feedback !== null}
+                      disabled={!inputVal.trim() || isAdvancing}
                       className="w-full py-3 bg-emerald-400 hover:bg-emerald-500 disabled:bg-neutral-200 disabled:text-neutral-400 border-2 border-neutral-900 rounded-2xl font-black text-xs uppercase flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <span>{t('Submit Answer', 'إرسال الإجابة')}</span>
@@ -394,14 +346,14 @@ export const DuelGlobalOverlays: React.FC = () => {
   } = useDuel();
 
   const [selectedOppCardId, setSelectedOppCardId] = useState<string>('');
-  const [oppQuestionStr, setOppQuestionStr] = useState<string>('10');
+  const [oppQuestionStr, setOppQuestionStr] = useState<string>('20');
   const [oppTimeMinutesStr, setOppTimeMinutesStr] = useState<string>('2');
 
   useEffect(() => {
     if (incomingInvite) {
       sounds.playStreak();
       setSelectedOppCardId(user?.equippedCharacterId || user?.unlockedCharacters?.[0] || '');
-      setOppQuestionStr(String(incomingInvite.examConfig.questionCount || 10));
+      setOppQuestionStr(String(Math.max(20, incomingInvite.examConfig.questionCount || 20)));
       const mins = (incomingInvite.examConfig.timeLimitSeconds ?? 120) / 60;
       setOppTimeMinutesStr(String(Number.isInteger(mins) ? mins : Number(mins.toFixed(1))));
     }
@@ -566,18 +518,18 @@ export const DuelGlobalOverlays: React.FC = () => {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div className="space-y-1">
                         <span className="text-[10px] font-bold text-neutral-700 block">
-                          {t('Questions Count', 'عدد المسائل')}
+                          {t('Questions Count (min 20)', 'عدد المسائل (أقل عدد 20)')}
                         </span>
                         <input
                           type="number"
-                          min={1}
+                          min={20}
                           max={500}
                           value={oppQuestionStr}
                           onChange={(e) => setOppQuestionStr(e.target.value)}
                           className="w-full px-2.5 py-1.5 bg-white border-2 border-neutral-900 rounded-xl font-mono text-xs font-black text-neutral-950 placeholder:text-neutral-500"
                         />
                         <div className="flex flex-wrap gap-1">
-                          {[5, 10, 20, 30].map((n) => (
+                          {[20, 30, 50, 100].map((n) => (
                             <button
                               key={n}
                               type="button"
@@ -647,7 +599,7 @@ export const DuelGlobalOverlays: React.FC = () => {
                 <button
                   onClick={() => {
                     sounds.playUnlock();
-                    const safeQ = Math.max(1, Math.min(500, Math.floor(Number(oppQuestionStr) || 10)));
+                    const safeQ = Math.max(20, Math.min(500, Math.floor(Number(oppQuestionStr) || 20)));
                     const safeMin = Math.max(0, Math.min(180, Number(oppTimeMinutesStr === '' ? 0 : oppTimeMinutesStr) || 0));
                     acceptInvite(
                       incomingInvite.inviteId,

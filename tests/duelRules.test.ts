@@ -1,6 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDuelMatchRecord, validateDuelSubmission } from '../src/utils/duelHelpers.ts';
+import {
+  MIN_DUEL_QUESTIONS,
+  buildDuelMatchRecord,
+  resolveFinalDuelExamConfig,
+  validateDuelSubmission
+} from '../src/utils/duelHelpers.ts';
 import type { DuelExamConfig, OnlinePlayerPresence } from '../src/types.ts';
 
 const playerA: OnlinePlayerPresence = {
@@ -236,5 +241,27 @@ describe('Server-Authoritative Submission Validation', () => {
     assert.equal(res.accepted, true);
     assert.equal(res.timeMs, 38450);
     assert.equal(res.timeSeconds, 38);
+  });
+});
+
+describe('Minimum 20 Questions Enforcement', () => {
+  it('clamps dual-pick opponent drafts below 20 up to 20 questions', () => {
+    const dualConfig: DuelExamConfig = {
+      ...examConfig,
+      questionCount: 5,
+      selectionMode: 'dual-pick'
+    };
+    const { finalExam, problems } = resolveFinalDuelExamConfig(dualConfig, {
+      questionCount: 7,
+      timeLimitSeconds: 120
+    });
+    assert.equal(finalExam.questionCount, MIN_DUEL_QUESTIONS);
+    assert.equal(problems.length, MIN_DUEL_QUESTIONS);
+  });
+
+  it('clamps challenger-pick configs below 20 up to 20 questions', () => {
+    const { finalExam, problems } = resolveFinalDuelExamConfig(examConfig);
+    assert.equal(finalExam.questionCount, MIN_DUEL_QUESTIONS);
+    assert.equal(problems.length, MIN_DUEL_QUESTIONS);
   });
 });

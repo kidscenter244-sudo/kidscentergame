@@ -7,75 +7,77 @@ import type {
   OnlinePlayerPresence
 } from '../types';
 
+export const MIN_DUEL_QUESTIONS = 20;
+
 export const MYSTERY_WHEEL_PRESETS: DuelExamConfig[] = [
   {
     type: 'add-sub',
-    questionCount: 10,
-    timeLimitSeconds: 60,
+    questionCount: 20,
+    timeLimitSeconds: 120,
     settings: {
       numbersCount: 3,
       digitsCount: 2,
-      questionCount: 10,
-      timeLimitSeconds: 60,
+      questionCount: 20,
+      timeLimitSeconds: 120,
       formulaMode: 'simple',
       hasDecimals: false
     },
-    labelEn: 'Soroban Blitz (2-Digit Add/Sub • 10 Qs)',
-    labelAr: 'سباق السوروبان (جمع وطرح رقمين • 10 أسئلة)',
+    labelEn: 'Soroban Blitz (2-Digit Add/Sub • 20 Qs)',
+    labelAr: 'سباق السوروبان (جمع وطرح رقمين • 20 سؤال)',
     selectionMode: 'mystery-wheel'
   },
   {
     type: 'multiplication',
-    questionCount: 10,
-    timeLimitSeconds: 60,
+    questionCount: 20,
+    timeLimitSeconds: 120,
     settings: {
       digits1: 2,
       digits2: 1,
-      questionCount: 10,
-      timeLimitSeconds: 60,
+      questionCount: 20,
+      timeLimitSeconds: 120,
       hasDecimals: false
     },
-    labelEn: 'Turbo Multiplication (2×1 Digits • 10 Qs)',
-    labelAr: 'ضرب التيربو (رقمين × رقم • 10 أسئلة)',
+    labelEn: 'Turbo Multiplication (2×1 Digits • 20 Qs)',
+    labelAr: 'ضرب التيربو (رقمين × رقم • 20 سؤال)',
     selectionMode: 'mystery-wheel'
   },
   {
     type: 'division',
-    questionCount: 8,
-    timeLimitSeconds: 75,
+    questionCount: 20,
+    timeLimitSeconds: 150,
     settings: {
       dividendDigits: 3,
       divisorDigits: 1,
-      questionCount: 8,
-      timeLimitSeconds: 75,
+      questionCount: 20,
+      timeLimitSeconds: 150,
       hasDecimals: false
     },
-    labelEn: 'Precision Division (3÷1 Digits • 8 Qs)',
-    labelAr: 'تحدي القسمة الدقيقة (3÷1 أرقام • 8 أسئلة)',
+    labelEn: 'Precision Division (3÷1 Digits • 20 Qs)',
+    labelAr: 'تحدي القسمة الدقيقة (3÷1 أرقام • 20 سؤال)',
     selectionMode: 'mystery-wheel'
   },
   {
     type: 'mixed',
-    questionCount: 10,
-    timeLimitSeconds: 90,
+    questionCount: 20,
+    timeLimitSeconds: 150,
     settings: {
       includeAddSub: true,
-      addSubCount: 4,
+      addSubCount: 8,
       addSubNumbers: 3,
       addSubDigits: 2,
       addSubFormulaMode: 'friends-10',
       includeMultiplication: true,
-      multCount: 4,
+      multCount: 8,
       multDigits1: 2,
       multDigits2: 1,
       includeDivision: true,
-      divCount: 2,
+      divCount: 4,
       divDividendDigits: 3,
       divDivisorDigits: 1,
-      timeLimitSeconds: 90
+      timeLimitSeconds: 150
     },
-    labelEn: 'All-Rounder Mixed Cup (Add/Sub + Mult + Div • 10 Qs)',
-    labelAr: 'كأس التحدي الشامل (جمع وطرح + ضرب + قسمة • 10 أسئلة)',
+    labelEn: 'All-Rounder Mixed Cup (Add/Sub + Mult + Div • 20 Qs)',
+    labelAr: 'كأس التحدي الشامل (جمع وطرح + ضرب + قسمة • 20 سؤال)',
     selectionMode: 'mystery-wheel'
   }
 ];
@@ -103,9 +105,14 @@ export function resolveFinalDuelExamConfig(
   if (finalExam.selectionMode === 'mystery-wheel') {
     const chosen = MYSTERY_WHEEL_PRESETS[Math.floor(Math.random() * MYSTERY_WHEEL_PRESETS.length)];
     finalExam = { ...chosen };
-  } else if (finalExam.selectionMode === 'dual-pick' && opponentDraft) {
-    const qCount = Math.max(1, Math.min(500, Math.floor(Number(opponentDraft.questionCount) || finalExam.questionCount || 10)));
-    const rawSec = Number(opponentDraft.timeLimitSeconds);
+  } else {
+    const isDualOverride = finalExam.selectionMode === 'dual-pick' && Boolean(opponentDraft);
+    const requestedQ = isDualOverride ? opponentDraft?.questionCount : finalExam.questionCount;
+    const qCount = Math.max(
+      MIN_DUEL_QUESTIONS,
+      Math.min(500, Math.floor(Number(requestedQ) || finalExam.questionCount || MIN_DUEL_QUESTIONS))
+    );
+    const rawSec = isDualOverride ? Number(opponentDraft?.timeLimitSeconds) : Number(finalExam.timeLimitSeconds);
     const tSec = Number.isFinite(rawSec) && rawSec >= 0 ? Math.min(10800, Math.round(rawSec)) : (finalExam.timeLimitSeconds || 0);
     finalExam.questionCount = qCount;
     finalExam.timeLimitSeconds = tSec;
@@ -124,8 +131,10 @@ export function resolveFinalDuelExamConfig(
       s.timeLimitSeconds = tSec;
     }
     finalExam.settings = s;
-    finalExam.labelEn = `${finalExam.labelEn.split('•')[0].trim()} • ${qCount} Qs / ${formatDurationEn(tSec)}`;
-    finalExam.labelAr = `${finalExam.labelAr.split('•')[0].trim()} • ${qCount} سؤال / ${formatDurationAr(tSec)}`;
+    if (isDualOverride || qCount !== examConfig.questionCount) {
+      finalExam.labelEn = `${finalExam.labelEn.split('•')[0].trim()} • ${qCount} Qs / ${formatDurationEn(tSec)}`;
+      finalExam.labelAr = `${finalExam.labelAr.split('•')[0].trim()} • ${qCount} سؤال / ${formatDurationAr(tSec)}`;
+    }
   }
 
   const problems = generateQuizProblems(finalExam.type, finalExam.settings as any);
